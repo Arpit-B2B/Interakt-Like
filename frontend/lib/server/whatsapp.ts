@@ -599,6 +599,13 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
     let textBody = '';
     if (type === 'text') {
       textBody = msg.text?.body || '';
+    } else if (type === 'button') {
+      textBody = msg.button?.text || msg.button?.payload || '[Button Reply]';
+    } else if (type === 'interactive') {
+      textBody =
+        msg.interactive?.button_reply?.title ||
+        msg.interactive?.list_reply?.title ||
+        '[Interactive Reply]';
     } else if (type === 'image') {
       textBody = msg.image?.caption || '[Image]';
     } else if (type === 'document') {
@@ -609,6 +616,52 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
       textBody = `[${type.charAt(0).toUpperCase() + type.slice(1)} message]`;
     }
 
+    // Automatic WhatsApp Opt-Out / Opt-In keyword detection
+    const normalizedKeyword = textBody.trim().toUpperCase().replace(/[.!?]+$/, '');
+    const OPT_OUT_KEYWORDS = new Set([
+      'STOP',
+      'STOP ALL',
+      'STOP PROMOTIONS',
+      'UNSUBSCRIBE',
+      'OPT OUT',
+      'OPTOUT',
+      'CANCEL',
+      'QUIT',
+      'END',
+    ]);
+    const OPT_IN_KEYWORDS = new Set([
+      'START',
+      'SUBSCRIBE',
+      'OPT IN',
+      'OPTIN',
+      'UNSTOP',
+      'RESUME',
+    ]);
+
+    if (OPT_OUT_KEYWORDS.has(normalizedKeyword)) {
+      await execute(
+        `UPDATE contacts
+         SET opt_in_status = 'opted_out',
+             opt_in_source = 'WhatsApp Keyword',
+             opt_in_updated_at = ?,
+             opt_out_reason = ?,
+             updated_at = ?
+         WHERE id = ? AND tenant_id = ?`,
+        [now, `Customer replied: ${textBody.trim().slice(0, 100)}`, now, contact.id, tenantId]
+      );
+    } else if (OPT_IN_KEYWORDS.has(normalizedKeyword)) {
+      await execute(
+        `UPDATE contacts
+         SET opt_in_status = 'opted_in',
+             opt_in_source = 'WhatsApp Keyword',
+             opt_in_updated_at = ?,
+             opt_out_reason = NULL,
+             updated_at = ?
+         WHERE id = ? AND tenant_id = ?`,
+        [now, now, contact.id, tenantId]
+      );
+    }
+
     // Insert message
     await execute(
       `INSERT INTO messages (tenant_id, conversation_id, sender_id, direction, message_type, message, status, meta_message_id, is_internal_note, metadata, created_at, updated_at)
@@ -616,7 +669,9 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
       [
         tenantId,
         conversation.id,
-        type === 'text' || type === 'unsupported' ? 'text' : 'document',
+        type === 'text' || type === 'button' || type === 'interactive' || type === 'unsupported'
+          ? 'text'
+          : 'document',
         textBody,
         metaMessageId,
         JSON.stringify(msg),
@@ -670,7 +725,11 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
     }
 
     // 2. Update campaign_recipients table if part of a campaign
-    const errorStr = errorObj?.title || errorObj?.message || null;
+    const errorDetails = errorObj?.error_data?.details ? ` — ${errorObj.error_data.details}` : '';
+    const errorCodePrefix = errorObj?.code ? `[#${errorObj.code}] ` : '';
+    const errorStr = errorObj
+      ? `${errorCodePrefix}${errorObj.title || errorObj.message || 'Delivery failed'}${errorDetails}`
+      : null;
     await execute(
       `UPDATE campaign_recipients 
        SET status = ?, 
@@ -682,7 +741,7 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
       [newStatus, newStatus, newStatus, now, newStatus, now, errorStr, now, tenantId, metaMessageId]
     );
 
-    // 3. Recalculate parent campaign delivery/read metrics if matched
+    // 3. Recalculate parent campaign delivery/read/failed metrics if matched
     const recipient = await queryOne<any>(
       'SELECT campaign_id FROM campaign_recipients WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
       [tenantId, metaMessageId]
@@ -691,7 +750,8 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
     if (recipient?.campaign_id) {
       await execute(
         `UPDATE campaigns c
-         SET delivered_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND (status = 'delivered' OR status = 'read')),
+         SET sent_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND status IN ('sent', 'delivered', 'read')),
+             delivered_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND (status = 'delivered' OR status = 'read')),
              read_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND status = 'read'),
              failed_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND status = 'failed'),
              updated_at = ?

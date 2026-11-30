@@ -16,7 +16,10 @@ import {
   Calendar,
   X,
   Briefcase,
+  ShieldCheck,
+  ShieldOff,
 } from 'lucide-react';
+import { api } from '@/lib/apiClient';
 
 interface Props {
   conversation: Conversation | null;
@@ -25,6 +28,7 @@ interface Props {
   onOpenDealModal: () => void;
   onOpenTaskModal: () => void;
   onCompleteTask: (taskId: number) => Promise<void>;
+  onOptStatusUpdated?: () => void;
 }
 
 export default function Customer360Panel({
@@ -34,8 +38,10 @@ export default function Customer360Panel({
   onOpenDealModal,
   onOpenTaskModal,
   onCompleteTask,
+  onOptStatusUpdated,
 }: Props) {
   const [activeTab, setActiveTab] = useState<'deals' | 'tasks'>('deals');
+  const [updatingOpt, setUpdatingOpt] = useState(false);
 
   if (!conversation) return null;
 
@@ -131,6 +137,49 @@ export default function Customer360Panel({
               ))}
             </div>
           )}
+
+          {/* WhatsApp Broadcast Consent Toggle */}
+          <div className="pt-2 mt-1 border-t border-slate-100 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {contact.opt_in_status === 'opted_out' ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                  <ShieldOff className="w-3 h-3" />
+                  <span>Opted Out</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Opted In</span>
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={updatingOpt}
+              onClick={async () => {
+                const next = contact.opt_in_status === 'opted_out' ? 'opted_in' : 'opted_out';
+                setUpdatingOpt(true);
+                try {
+                  await api.put(`/contacts/${contact.id}/opt-status`, {
+                    opt_in_status: next,
+                    opt_out_reason: next === 'opted_out' ? 'Marked opted out in Inbox' : undefined,
+                  });
+                  onOptStatusUpdated?.();
+                } catch (err: any) {
+                  alert(err.message || 'Failed to update opt-in status');
+                } finally {
+                  setUpdatingOpt(false);
+                }
+              }}
+              className="text-[10px] font-bold text-slate-600 hover:text-slate-900 underline disabled:opacity-50"
+            >
+              {updatingOpt
+                ? 'Saving...'
+                : contact.opt_in_status === 'opted_out'
+                ? 'Re-Opt In'
+                : 'Opt Out'}
+            </button>
+          </div>
         </div>
 
         {/* 4. CRM Deals & Follow-ups */}

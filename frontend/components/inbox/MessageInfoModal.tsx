@@ -128,7 +128,10 @@ export default function MessageInfoModal({
               <div className="pt-1 text-[11px] text-rose-900 font-sans">
                 💡 <strong>How to fix:</strong>{' '}
                 {error?.code === 131053
-                  ? 'The document/media link in the template header expired. In the template modal, send the message again with our persistent public sample file or upload a direct PDF.'
+                  ? String(error?.details || '').includes('mediaEngineStatus') ||
+                    String(meta?.mime_type || '').startsWith('video/')
+                    ? 'Meta failed to process this media file (#131053). For WhatsApp videos, use an MP4 encoded with H.264 Baseline/Main profile, yuv420p, AAC audio (or no audio), ≤1080p resolution, and max 16 MB (4K/High-profile MP4s fail Meta scrutiny).'
+                    : 'Meta failed to download or validate the header media (#131053). Upload a fresh Image/PDF/Video file or verify the media URL is publicly accessible.'
                   : error?.code === 131058
                   ? "Select an approved custom business template (such as 'order_status_update') instead of 'hello_world'."
                   : error?.code === 131047

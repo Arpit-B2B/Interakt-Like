@@ -8,13 +8,15 @@ import Customer360Panel from '@/components/inbox/Customer360Panel';
 import CreateDealModal from '@/components/inbox/CreateDealModal';
 import CreateTaskModal from '@/components/inbox/CreateTaskModal';
 import { api } from '@/lib/apiClient';
-import { Conversation, Message } from '@/lib/types';
+import { Conversation, Message, StarredMessage } from '@/lib/types';
 
 export default function InboxPage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConv, setSelectedConv] = useState<Conversation | null>(null);
   const [customerData, setCustomerData] = useState<any>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [scrollToMessageId, setScrollToMessageId] = useState<number | null>(null);
+  const [starredRefreshTick, setStarredRefreshTick] = useState(0);
   const [filter, setFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [chatScope, setChatScope] = useState<'personal' | 'team'>('personal');
@@ -156,6 +158,50 @@ export default function InboxPage() {
     if (selectedConv) handleSelectConversation(selectedConv);
   };
 
+  const handleSelectStarredMessage = async (starred: StarredMessage) => {
+    const existing = conversations.find((c) => c.id === starred.conversation_id);
+    if (existing) {
+      await handleSelectConversation(existing);
+      setScrollToMessageId(starred.id);
+      return;
+    }
+
+    try {
+      const [showRes, msgRes] = await Promise.all([
+        api.get(`/conversations/${starred.conversation_id}`),
+        api.get(`/conversations/${starred.conversation_id}/messages`),
+      ]);
+      const convMeta = showRes.conversation;
+      const c360 = showRes.customer_360;
+      if (convMeta && c360) {
+        setSelectedConv({
+          id: convMeta.id,
+          contact: {
+            id: c360.id,
+            name: c360.name,
+            phone: c360.phone,
+            company: c360.company,
+            lead_score: c360.lead_score,
+            lead_category: c360.lead_category,
+            opt_in_status: c360.opt_in_status,
+            opt_out_reason: c360.opt_out_reason,
+            tags: c360.tags,
+          },
+          assigned_user: convMeta.assigned_user,
+          shared_users: convMeta.shared_users,
+          status: convMeta.status,
+          unread_count: 0,
+          whatsapp_window: convMeta.whatsapp_window,
+        });
+        setCustomerData(c360);
+        setMessages(msgRes || []);
+        setScrollToMessageId(starred.id);
+      }
+    } catch (err) {
+      console.error('Failed to open starred message conversation:', err);
+    }
+  };
+
   return (
     <AppLayout
       title="Shared WhatsApp Inbox"
@@ -167,6 +213,7 @@ export default function InboxPage() {
           conversations={conversations}
           selectedId={selectedConv?.id || null}
           onSelect={handleSelectConversation}
+          onSelectStarredMessage={handleSelectStarredMessage}
           filter={filter}
           setFilter={setFilter}
           searchTerm={searchTerm}
@@ -176,6 +223,7 @@ export default function InboxPage() {
           selectedSubordinate={selectedSubordinate}
           setSelectedSubordinate={setSelectedSubordinate}
           stats={stats}
+          refreshTick={starredRefreshTick}
         />
 
         {/* Center Pane: Chat Stream & WhatsApp 24h Window intelligence */}
@@ -189,9 +237,12 @@ export default function InboxPage() {
           onOpenTaskModal={() => setIsTaskModalOpen(true)}
           showCustomerPanel={showCustomerPanel}
           onToggleCustomerPanel={() => setShowCustomerPanel(!showCustomerPanel)}
+          scrollToMessageId={scrollToMessageId}
+          onScrolledToMessage={() => setScrollToMessageId(null)}
           onRefreshConversation={() => {
             if (selectedConv) handleSelectConversation(selectedConv);
             fetchConversations();
+            setStarredRefreshTick((t) => t + 1);
           }}
         />
 
@@ -204,6 +255,10 @@ export default function InboxPage() {
             onOpenDealModal={() => setIsDealModalOpen(true)}
             onOpenTaskModal={() => setIsTaskModalOpen(true)}
             onCompleteTask={handleCompleteTask}
+            onOptStatusUpdated={() => {
+              if (selectedConv) handleSelectConversation(selectedConv);
+              fetchConversations();
+            }}
           />
         )}
       </div>

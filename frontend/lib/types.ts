@@ -101,6 +101,10 @@ export interface Contact {
   lead_score: number;
   lead_category: 'hot' | 'warm' | 'cold' | 'dormant';
   source?: string;
+  opt_in_status?: 'opted_in' | 'opted_out' | 'pending';
+  opt_in_source?: string | null;
+  opt_in_updated_at?: string | null;
+  opt_out_reason?: string | null;
   tags?: Tag[];
   groups?: Array<{ id: number; name: string; color?: string }>;
   owner?: { id: number; name: string };
@@ -167,6 +171,25 @@ export interface SharedUser {
   avatar?: string;
 }
 
+export interface StarredMessage {
+  id: number;
+  conversation_id: number;
+  direction: 'inbound' | 'outbound';
+  message_type: string;
+  message: string;
+  created_at: string;
+  starred_at?: string | null;
+  starred_by?: string | null;
+  contact: {
+    id: number;
+    name: string;
+    phone: string;
+    company?: string | null;
+  };
+  sender?: { id: number; name: string; avatar?: string | null } | null;
+  attachments?: MessageAttachment[];
+}
+
 export interface Conversation {
   id: number;
   contact: {
@@ -176,6 +199,8 @@ export interface Conversation {
     company?: string;
     lead_score: number;
     lead_category: 'hot' | 'warm' | 'cold' | 'dormant';
+    opt_in_status?: 'opted_in' | 'opted_out' | 'pending';
+    opt_out_reason?: string | null;
     tags?: Tag[];
   };
   assigned_user?: {

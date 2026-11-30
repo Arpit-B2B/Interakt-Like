@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Conversation, Contact } from '@/lib/types';
+import { Conversation, Contact, StarredMessage } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -19,12 +19,14 @@ import {
   Sparkles,
   UserCheck,
   ShieldAlert,
+  Star,
 } from 'lucide-react';
 
 interface Props {
   conversations: Conversation[];
   selectedId: number | null;
   onSelect: (conv: Conversation) => void;
+  onSelectStarredMessage?: (starred: StarredMessage) => void;
   filter: string;
   setFilter: (f: string) => void;
   searchTerm: string;
@@ -34,12 +36,14 @@ interface Props {
   selectedSubordinate?: number | null;
   setSelectedSubordinate?: (id: number | null) => void;
   stats?: { personal_count?: number; team_count?: number };
+  refreshTick?: number;
 }
 
 export default function ConversationList({
   conversations,
   selectedId,
   onSelect,
+  onSelectStarredMessage,
   filter,
   setFilter,
   searchTerm,
@@ -49,14 +53,18 @@ export default function ConversationList({
   selectedSubordinate = null,
   setSelectedSubordinate,
   stats,
+  refreshTick = 0,
 }: Props) {
   const { user, tenant } = useAuth();
-  const [activePaneTab, setActivePaneTab] = useState<'chats' | 'contacts'>('chats');
+  const [activePaneTab, setActivePaneTab] = useState<'chats' | 'contacts' | 'starred'>('chats');
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactSearch, setContactSearch] = useState('');
   const [contactFilter, setContactFilter] = useState<'all' | 'lead' | 'customer'>('all');
   const [isLoadingContacts, setIsLoadingContacts] = useState(false);
   const [isInitiating, setIsInitiating] = useState<number | null>(null);
+  const [starredMessages, setStarredMessages] = useState<StarredMessage[]>([]);
+  const [starredSearch, setStarredSearch] = useState('');
+  const [isLoadingStarred, setIsLoadingStarred] = useState(false);
 
   // Admin detection (System Admin is the highest authority in our in-house organization)
   const isAdmin =
@@ -86,12 +94,39 @@ export default function ConversationList({
   // Phone search permission check: if allow_phone_search is false in tenant settings, users without manage_contacts or view_all cannot search by phone
   const allowPhoneSearch = hasViewAll || user?.permissions?.includes('manage_contacts') || tenant?.settings?.allow_phone_search !== false;
 
-  // Load CRM contacts when Contacts tab is chosen
+  // Load CRM contacts or Starred messages when tab is chosen
   useEffect(() => {
     if (activePaneTab === 'contacts' && contacts.length === 0) {
       loadContacts();
     }
-  }, [activePaneTab]);
+    if (activePaneTab === 'starred') {
+      loadStarredMessages();
+    }
+  }, [activePaneTab, refreshTick]);
+
+  const loadStarredMessages = async () => {
+    setIsLoadingStarred(true);
+    try {
+      const res = await api.get('/messages/starred');
+      setStarredMessages(res.data || []);
+    } catch (err) {
+      console.error('Failed to load starred messages:', err);
+    } finally {
+      setIsLoadingStarred(false);
+    }
+  };
+
+  const handleUnstarFromList = async (e: React.MouseEvent, sm: StarredMessage) => {
+    e.stopPropagation();
+    try {
+      await api.post(`/conversations/${sm.conversation_id}/messages/${sm.id}/star`, {
+        starred: false,
+      });
+      setStarredMessages((prev) => prev.filter((item) => item.id !== sm.id));
+    } catch (err) {
+      console.error('Failed to unstar message:', err);
+    }
+  };
 
   const loadContacts = async () => {
     setIsLoadingContacts(true);
@@ -163,18 +198,18 @@ export default function ConversationList({
 
   return (
     <div className="w-72 lg:w-84 bg-white border-r border-slate-200 flex flex-col h-full shrink-0 overflow-hidden">
-      {/* 1. Top Mode Selector: Chats vs Contacts */}
+      {/* 1. Top Mode Selector: Chats vs Contacts vs Starred */}
       <div className="p-3 pb-0 border-b border-slate-100">
-        <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl gap-1 text-xs font-bold">
+        <div className="grid grid-cols-3 p-1 bg-slate-100 rounded-xl gap-1 text-xs font-bold">
           <button
             onClick={() => setActivePaneTab('chats')}
-            className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition ${
+            className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 transition ${
               activePaneTab === 'chats'
                 ? 'bg-white text-emerald-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+            <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>Chats</span>
             <span
               className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
@@ -189,13 +224,13 @@ export default function ConversationList({
 
           <button
             onClick={() => setActivePaneTab('contacts')}
-            className={`py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition ${
+            className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 transition ${
               activePaneTab === 'contacts'
                 ? 'bg-white text-emerald-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Users className="w-3.5 h-3.5 text-blue-600" />
+            <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span>Contacts</span>
             <span
               className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
@@ -206,6 +241,18 @@ export default function ConversationList({
             >
               {contacts.length > 0 ? contacts.length : 'CRM'}
             </span>
+          </button>
+
+          <button
+            onClick={() => setActivePaneTab('starred')}
+            className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 transition ${
+              activePaneTab === 'starred'
+                ? 'bg-white text-amber-700 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" />
+            <span>Starred</span>
           </button>
         </div>
 
@@ -338,7 +385,7 @@ export default function ConversationList({
               ))}
             </div>
           </div>
-        ) : (
+        ) : activePaneTab === 'contacts' ? (
           <div className="py-3 space-y-2.5">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
@@ -373,6 +420,19 @@ export default function ConversationList({
                   {tab.label}
                 </button>
               ))}
+            </div>
+          </div>
+        ) : (
+          <div className="py-3 space-y-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="Search starred messages..."
+                value={starredSearch}
+                onChange={(e) => setStarredSearch(e.target.value)}
+                className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition"
+              />
             </div>
           </div>
         )}
@@ -528,7 +588,7 @@ export default function ConversationList({
             })
           )}
         </div>
-      ) : (
+      ) : activePaneTab === 'contacts' ? (
         /* CRM Contacts Directory */
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
           {isLoadingContacts ? (
@@ -603,6 +663,80 @@ export default function ConversationList({
               </div>
             ))
           )}
+        </div>
+      ) : (
+        /* Starred Messages Directory */
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          {isLoadingStarred ? (
+            <div className="p-8 text-center text-slate-400 text-xs">Loading starred messages...</div>
+          ) : (() => {
+            const term = starredSearch.trim().toLowerCase();
+            const list = term
+              ? starredMessages.filter((sm) =>
+                  `${sm.message || ''} ${sm.contact?.name || ''} ${sm.contact?.phone || ''}`
+                    .toLowerCase()
+                    .includes(term)
+                )
+              : starredMessages;
+            if (list.length === 0) {
+              return (
+                <div className="p-8 text-center text-slate-400 text-xs space-y-2">
+                  <Star className="w-7 h-7 text-amber-300 mx-auto" />
+                  <div>No starred messages found.</div>
+                  <div className="text-[11px] text-slate-400">
+                    Hover over any message in a chat and click the ★ Star icon to save it here.
+                  </div>
+                </div>
+              );
+            }
+            return list.map((sm) => (
+              <div
+                key={sm.id}
+                onClick={() => onSelectStarredMessage?.(sm)}
+                className="p-3.5 hover:bg-amber-50/40 cursor-pointer transition space-y-1.5 group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" />
+                    <span className="font-bold text-xs text-slate-900 truncate">
+                      {sm.contact.name}
+                    </span>
+                    <span className="text-[10px] text-slate-400 shrink-0">
+                      {sm.direction === 'inbound' ? '← Customer' : '→ You'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => handleUnstarFromList(e, sm)}
+                    title="Unstar message"
+                    className="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-amber-700 hover:underline shrink-0 transition"
+                  >
+                    Unstar
+                  </button>
+                </div>
+
+                <p className="text-xs text-slate-700 line-clamp-2 whitespace-pre-wrap break-words leading-relaxed">
+                  {sm.message || (sm.attachments?.length ? `[${sm.attachments[0].file_name}]` : '[Media]')}
+                </p>
+
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="truncate">
+                    {sm.starred_by ? `Starred by ${sm.starred_by}` : 'Starred'}
+                  </span>
+                  <span className="shrink-0">
+                    {new Date(sm.created_at).toLocaleDateString([], {
+                      month: 'short',
+                      day: 'numeric',
+                    })}{' '}
+                    {new Date(sm.created_at).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+              </div>
+            ));
+          })()}
         </div>
       )}
     </div>

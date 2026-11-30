@@ -61,6 +61,8 @@ export async function GET(
 
     return NextResponse.json({
       ...contact,
+      opt_in_status: contact.opt_in_status || 'opted_in',
+      opt_in_updated_at: toIsoString(contact.opt_in_updated_at),
       last_interaction_at: toIsoString(contact.last_interaction_at),
       tags,
       owner: contact.u_id ? { id: contact.u_id, name: contact.u_name } : null,

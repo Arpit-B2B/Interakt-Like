@@ -28,6 +28,7 @@ import {
   Edit3,
   Info,
   ChevronDown,
+  Star,
 } from 'lucide-react';
 import { api } from '@/lib/apiClient';
 import AssignAgentModal from '@/components/inbox/AssignAgentModal';
@@ -49,6 +50,8 @@ interface Props {
   onRefreshConversation?: () => void;
   showCustomerPanel?: boolean;
   onToggleCustomerPanel?: () => void;
+  scrollToMessageId?: number | null;
+  onScrolledToMessage?: () => void;
 }
 
 export default function ChatWindow({
@@ -62,6 +65,8 @@ export default function ChatWindow({
   onRefreshConversation,
   showCustomerPanel = true,
   onToggleCustomerPanel,
+  scrollToMessageId = null,
+  onScrolledToMessage,
 }: Props) {
   const [activeTab, setActiveTab] = useState<'message' | 'note'>('message');
   const [inputText, setInputText] = useState('');
@@ -83,6 +88,8 @@ export default function ChatWindow({
   const [selectedDeleteMessage, setSelectedDeleteMessage] = useState<Message | null>(null);
   const [activeDropdownMsgId, setActiveDropdownMsgId] = useState<number | null>(null);
   const [activeReactionPickerMsgId, setActiveReactionPickerMsgId] = useState<number | null>(null);
+  const [showStarredOnly, setShowStarredOnly] = useState(false);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<number | null>(null);
 
   useEffect(() => {
     const handleGlobalClick = (e: MouseEvent) => {
@@ -119,6 +126,17 @@ export default function ChatWindow({
     if (onRefreshConversation) onRefreshConversation();
   };
 
+  const handleToggleStar = async (msg: Message) => {
+    setActiveDropdownMsgId(null);
+    if (!conversation) return;
+    try {
+      await api.post(`/conversations/${conversation.id}/messages/${msg.id}/star`, {});
+      if (onRefreshConversation) onRefreshConversation();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update star status');
+    }
+  };
+
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
     messagesEndRef.current?.scrollIntoView({ behavior });
   };
@@ -142,7 +160,25 @@ export default function ChatWindow({
     prevLastMsgIdRef.current = null;
     isAtBottomRef.current = true;
     setShowScrollToBottom(false);
+    setShowStarredOnly(false);
   }, [conversation?.id]);
+
+  useEffect(() => {
+    if (!scrollToMessageId || !conversation?.id || messages.length === 0) return;
+    const match = messages.find((m) => m.id === scrollToMessageId);
+    if (!match) return;
+    setShowStarredOnly(false);
+    pendingInitialScrollConvIdRef.current = null;
+    setTimeout(() => {
+      const el = document.getElementById(`msg-${scrollToMessageId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightedMsgId(scrollToMessageId);
+        setTimeout(() => setHighlightedMsgId(null), 2200);
+      }
+      onScrolledToMessage?.();
+    }, 60);
+  }, [scrollToMessageId, conversation?.id, messages]);
 
   useEffect(() => {
     if (!conversation?.id || !messages || messages.length === 0) return;
@@ -261,6 +297,12 @@ export default function ChatWindow({
   };
 
   const assignedUser = conversation.assigned_user;
+  const starredMessagesCount = messages.filter(
+    (m) => Boolean(m.metadata?.is_starred) && !Boolean(m.metadata?.is_deleted)
+  ).length;
+  const visibleMessages = showStarredOnly
+    ? messages.filter((m) => Boolean(m.metadata?.is_starred) && !Boolean(m.metadata?.is_deleted))
+    : messages;
 
   return (
     <div className="flex-1 bg-slate-100 flex flex-col h-full min-w-0 overflow-hidden">
@@ -279,6 +321,11 @@ export default function ChatWindow({
               <span className="text-[11px] text-slate-500 font-mono shrink-0 hidden sm:inline">
                 ({conversation.contact.phone})
               </span>
+              {conversation.contact.opt_in_status === 'opted_out' && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
+                  Opted Out
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate mt-0.5">
@@ -335,6 +382,32 @@ export default function ChatWindow({
           >
             <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span className="hidden md:inline">Task</span>
+          </button>
+
+          {/* Starred Messages Filter Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowStarredOnly((prev) => !prev)}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1 border ${
+              showStarredOnly
+                ? 'bg-amber-50 text-amber-700 border-amber-300 shadow-xs'
+                : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+            }`}
+            title={showStarredOnly ? 'Show all messages' : 'Show starred messages in this chat'}
+          >
+            <Star
+              className={`w-3.5 h-3.5 shrink-0 ${
+                showStarredOnly || starredMessagesCount > 0
+                  ? 'text-amber-500 fill-amber-400'
+                  : 'text-slate-400'
+              }`}
+            />
+            <span className="hidden lg:inline">Starred</span>
+            {starredMessagesCount > 0 && (
+              <span className="text-[10px] font-bold px-1.5 rounded-full bg-amber-100 text-amber-800">
+                {starredMessagesCount}
+              </span>
+            )}
           </button>
 
           {/* Customer 360 Panel Toggle Button */}
@@ -411,15 +484,34 @@ export default function ChatWindow({
 
       {/* 3. Messages Stream (Clean Wrap, Colored WhatsApp Receipts, Media Attachments) */}
       <div className="relative flex-1 min-h-0 flex flex-col">
+      {showStarredOnly && (
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between text-xs text-amber-800 shrink-0">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+            <span>Showing {visibleMessages.length} starred message{visibleMessages.length === 1 ? '' : 's'} in this chat</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowStarredOnly(false)}
+            className="text-[11px] font-bold text-amber-700 hover:underline"
+          >
+            Show all messages
+          </button>
+        </div>
+      )}
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
         className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-100/70"
       >
-        {messages.map((msg) => {
+        {showStarredOnly && visibleMessages.length === 0 ? (
+          <div className="py-12 text-center text-xs text-slate-400">
+            No starred messages in this conversation yet. Hover over any message and click the ★ Star icon.
+          </div>
+        ) : visibleMessages.map((msg) => {
           if (msg.is_internal_note) {
             return (
-              <div key={msg.id} className="flex justify-center my-2">
+              <div key={msg.id} id={`msg-${msg.id}`} className="flex justify-center my-2">
                 <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-4 py-2.5 max-w-[85%] md:max-w-[65%] lg:max-w-[60%] shadow-sm text-[13px] md:text-sm break-words [overflow-wrap:anywhere]">
                   <div className="flex items-center gap-1.5 font-bold text-amber-700 mb-1">
                     <Lock className="w-3 h-3 text-amber-600 shrink-0" />
@@ -442,6 +534,7 @@ export default function ChatWindow({
           const isInbound = msg.direction === 'inbound';
           const isDeleted = Boolean(msg.metadata?.is_deleted);
           const isEdited = Boolean(msg.metadata?.is_edited);
+          const isStarred = Boolean(msg.metadata?.is_starred);
           const isFailed = msg.status === 'failed' || Boolean(msg.metadata?.error);
           const hasAttachments =
             !isDeleted && ((msg.attachments && msg.attachments.length > 0) || !!msg.metadata?.attachment_url);
@@ -450,9 +543,10 @@ export default function ChatWindow({
           return (
             <div
               key={msg.id}
-              className={`group relative flex items-end gap-1.5 ${
+              id={`msg-${msg.id}`}
+              className={`group relative flex items-end gap-1.5 rounded-xl transition-all ${
                 isInbound ? 'justify-start' : 'justify-end'
-              }`}
+              } ${highlightedMsgId === msg.id ? 'ring-2 ring-amber-400 bg-amber-50/60 p-1' : ''}`}
             >
               {/* Inbound Contact Avatar */}
               {isInbound && (
@@ -514,6 +608,25 @@ export default function ChatWindow({
                   </div>
                 )}
 
+                {/* Quick Star Trigger */}
+                {!isDeleted && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleStar(msg);
+                    }}
+                    title={isStarred ? 'Unstar message' : 'Star message'}
+                    className={`p-1 rounded-full bg-white border border-slate-200/80 shadow-xs transition ${
+                      isStarred
+                        ? 'text-amber-500 hover:bg-amber-50'
+                        : 'text-slate-400 hover:text-amber-500 hover:bg-slate-200/90'
+                    }`}
+                  >
+                    <Star className={`w-3.5 h-3.5 ${isStarred ? 'fill-amber-400' : ''}`} />
+                  </button>
+                )}
+
                 {/* 2. Chevron Dropdown Options Trigger */}
                 <div className="relative message-action-popover">
                   <button
@@ -548,6 +661,24 @@ export default function ChatWindow({
                         <Info className="w-3.5 h-3.5 text-blue-600" />
                         <span>Message info</span>
                       </button>
+
+                      {!isDeleted && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleStar(msg);
+                          }}
+                          className="w-full px-3 py-1.5 text-left hover:bg-amber-50 flex items-center gap-2 transition"
+                        >
+                          <Star
+                            className={`w-3.5 h-3.5 ${
+                              isStarred ? 'text-amber-500 fill-amber-400' : 'text-amber-500'
+                            }`}
+                          />
+                          <span>{isStarred ? 'Unstar message' : 'Star message'}</span>
+                        </button>
+                      )}
 
                       {!isDeleted && !isInbound && msg.message_type !== 'template' && (
                         <button
@@ -729,6 +860,12 @@ export default function ChatWindow({
                       isInbound ? 'text-slate-400' : 'text-emerald-100'
                     }`}
                   >
+                    {isStarred && !isDeleted && (
+                      <Star
+                        className="w-2.5 h-2.5 text-amber-400 fill-amber-400 shrink-0"
+                        aria-label="Starred message"
+                      />
+                    )}
                     <span>
                       {new Date(msg.created_at).toLocaleTimeString([], {
                         hour: '2-digit',

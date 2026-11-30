@@ -62,6 +62,8 @@ export default function CampaignWizard() {
   const [mediaInputMode, setMediaInputMode] = useState<'upload' | 'url'>('upload');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaWarning, setMediaWarning] = useState<string | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [showStep5MediaEditor, setShowStep5MediaEditor] = useState(false);
   const mediaFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -71,6 +73,7 @@ export default function CampaignWizard() {
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTargetIds, setSelectedTargetIds] = useState<number[]>([]);
   const [audienceCount, setAudienceCount] = useState<number>(0);
+  const [excludedOptedOut, setExcludedOptedOut] = useState<number>(0);
   const [audienceSample, setAudienceSample] = useState<any[]>([]);
   const [loadingAudience, setLoadingAudience] = useState(false);
 
@@ -139,6 +142,8 @@ export default function CampaignWizard() {
     setVariableMappings(initialMap);
     setMediaHeader(null);
     setMediaError(null);
+    setMediaWarning(null);
+    setMediaNotice(null);
     setMediaInputMode('upload');
     setShowStep5MediaEditor(false);
   };
@@ -159,11 +164,19 @@ export default function CampaignWizard() {
 
     setUploadingMedia(true);
     setMediaError(null);
+    setMediaWarning(null);
+    setMediaNotice(null);
     try {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('expected_type', selectedHeaderType);
       const res = await api.postFormData('/campaigns/upload-media', formData);
+      if (res.warning) {
+        setMediaWarning(res.warning);
+      }
+      if (res.notice) {
+        setMediaNotice(res.notice);
+      }
       setMediaHeader({
         type: selectedHeaderType as 'IMAGE' | 'DOCUMENT' | 'VIDEO',
         source: 'upload',
@@ -185,6 +198,8 @@ export default function CampaignWizard() {
   const handleUseSampleMedia = () => {
     if (!selectedHeaderType || !hasMediaHeader) return;
     setMediaError(null);
+    setMediaWarning(null);
+    setMediaNotice(null);
     if (selectedHeaderType === 'IMAGE') {
       setMediaHeader({
         type: 'IMAGE',
@@ -225,6 +240,7 @@ export default function CampaignWizard() {
         target_ids: selectedTargetIds,
       });
       setAudienceCount(res.total || 0);
+      setExcludedOptedOut(res.excluded_opted_out || 0);
       setAudienceSample(res.sample || []);
     } catch (e) {
       console.error('Failed to update audience preview:', e);
@@ -293,7 +309,7 @@ export default function CampaignWizard() {
     selectedHeaderType === 'IMAGE'
       ? 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'
       : selectedHeaderType === 'VIDEO'
-      ? 'video/mp4,video/3gpp,.mp4,.3gp'
+      ? 'video/mp4,video/3gpp,video/quicktime,video/webm,.mp4,.3gp,.mov,.webm'
       : '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt';
 
   const mediaTemplates = templates.filter(
@@ -362,6 +378,18 @@ export default function CampaignWizard() {
           </div>
         )}
 
+        {mediaWarning && (
+          <div className="p-2.5 bg-amber-50 border border-amber-300 text-amber-800 rounded-lg text-[11px] leading-relaxed">
+            <strong>Compatibility Warning:</strong> {mediaWarning}
+          </div>
+        )}
+
+        {mediaNotice && (
+          <div className="p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-lg text-[11px] leading-relaxed">
+            <strong>WhatsApp Ready:</strong> {mediaNotice}
+          </div>
+        )}
+
         {mediaInputMode === 'upload' ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -374,10 +402,12 @@ export default function CampaignWizard() {
                 <Paperclip className="w-3.5 h-3.5" />
                 <span>
                   {uploadingMedia
-                    ? 'Uploading...'
+                    ? selectedHeaderType === 'VIDEO'
+                      ? 'Uploading & Optimizing Video...'
+                      : 'Uploading...'
                     : mediaHeader
                     ? `Replace ${selectedHeaderType.toLowerCase()}`
-                    : `Choose ${selectedHeaderType === 'IMAGE' ? 'Image (JPG/PNG)' : selectedHeaderType === 'VIDEO' ? 'Video (MP4)' : 'Document (PDF/DOC)'}`}
+                    : `Choose ${selectedHeaderType === 'IMAGE' ? 'Image (JPG/PNG)' : selectedHeaderType === 'VIDEO' ? 'Video (MP4/MOV)' : 'Document (PDF/DOC)'}`}
                 </span>
               </button>
 
@@ -388,6 +418,16 @@ export default function CampaignWizard() {
               >
                 Use Sample {selectedHeaderType === 'IMAGE' ? 'Image' : selectedHeaderType === 'VIDEO' ? 'Video' : 'PDF'}
               </button>
+
+              {selectedHeaderType === 'VIDEO' && (
+                <a
+                  href="/samples/sample_walkthrough.mp4"
+                  download="sample_walkthrough.mp4"
+                  className="px-2.5 py-2 text-emerald-700 hover:text-emerald-800 hover:underline text-[11px] font-semibold"
+                >
+                  Download Sample MP4
+                </a>
+              )}
             </div>
           </div>
         ) : (
@@ -464,7 +504,11 @@ export default function CampaignWizard() {
             </div>
             <button
               type="button"
-              onClick={() => setMediaHeader(null)}
+              onClick={() => {
+                setMediaHeader(null);
+                setMediaWarning(null);
+                setMediaNotice(null);
+              }}
               title="Remove attachment"
               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
             >
@@ -1065,8 +1109,13 @@ export default function CampaignWizard() {
               <div>
                 <div className="text-xs text-blue-900 font-bold">Calculated Unique Audience</div>
                 <div className="text-lg font-bold text-blue-800">
-                  {loadingAudience ? 'Calculating...' : `${audienceCount} verified contacts`}
+                  {loadingAudience ? 'Calculating...' : `${audienceCount} eligible contacts`}
                 </div>
+                {excludedOptedOut > 0 && (
+                  <div className="text-[11px] font-semibold text-rose-700 mt-0.5">
+                    {excludedOptedOut} opted-out contact{excludedOptedOut === 1 ? '' : 's'} automatically excluded
+                  </div>
+                )}
               </div>
             </div>
 

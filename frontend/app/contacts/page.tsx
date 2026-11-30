@@ -11,12 +11,17 @@ import { Contact } from '@/lib/types';
 export default function ContactsPage() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [optInFilter, setOptInFilter] = useState<'all' | 'opted_in' | 'opted_out' | 'pending'>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const fetchContacts = async () => {
     try {
-      const endpoint = searchTerm ? `/contacts?search=${encodeURIComponent(searchTerm)}` : '/contacts';
+      const params = new URLSearchParams();
+      if (searchTerm) params.set('search', searchTerm);
+      if (optInFilter !== 'all') params.set('opt_in_status', optInFilter);
+      const qs = params.toString();
+      const endpoint = qs ? `/contacts?${qs}` : '/contacts';
       const res = await api.get(endpoint);
       setContacts(res.data || []);
     } catch (err) {
@@ -26,7 +31,7 @@ export default function ContactsPage() {
 
   useEffect(() => {
     fetchContacts();
-  }, [searchTerm]);
+  }, [searchTerm, optInFilter]);
 
   return (
     <AppLayout
@@ -39,6 +44,8 @@ export default function ContactsPage() {
         onOpenImportModal={() => setIsImportModalOpen(true)}
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
+        optInFilter={optInFilter}
+        setOptInFilter={setOptInFilter}
       />
 
       <CreateContactModal

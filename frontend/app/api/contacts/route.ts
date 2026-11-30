@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get('search');
     const status = searchParams.get('status');
+    const optInStatus = searchParams.get('opt_in_status');
     const leadCategory = searchParams.get('lead_category');
     const groupId = searchParams.get('group_id');
 
@@ -54,6 +55,11 @@ export async function GET(request: NextRequest) {
     if (leadCategory) {
       whereClauses.push('c.lead_category = ?');
       whereParams.push(leadCategory);
+    }
+
+    if (optInStatus && ['opted_in', 'opted_out', 'pending'].includes(optInStatus)) {
+      whereClauses.push("COALESCE(c.opt_in_status, 'opted_in') = ?");
+      whereParams.push(optInStatus);
     }
 
     const whereSql = whereClauses.join(' AND ');
@@ -117,6 +123,10 @@ export async function GET(request: NextRequest) {
       lead_score: c.lead_score,
       lead_category: c.lead_category,
       source: c.source,
+      opt_in_status: c.opt_in_status || 'opted_in',
+      opt_in_source: c.opt_in_source || null,
+      opt_in_updated_at: toIsoString(c.opt_in_updated_at),
+      opt_out_reason: c.opt_out_reason || null,
       last_interaction_at: toIsoString(c.last_interaction_at),
       tags: tagsByContact[c.id] || [],
       groups: groupsByContact[c.id] || [],

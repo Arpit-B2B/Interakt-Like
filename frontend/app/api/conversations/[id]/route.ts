@@ -124,6 +124,10 @@ export async function GET(
             status: contact.status,
             lead_score: contact.lead_score,
             lead_category: contact.lead_category,
+            opt_in_status: contact.opt_in_status || 'opted_in',
+            opt_in_source: contact.opt_in_source || null,
+            opt_in_updated_at: toIsoString(contact.opt_in_updated_at),
+            opt_out_reason: contact.opt_out_reason || null,
             tags,
             deals: deals.map((d) => ({
               ...d,

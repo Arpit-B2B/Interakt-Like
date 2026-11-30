@@ -160,8 +160,9 @@ export async function POST(request: NextRequest) {
       ? target_ids.map(Number).filter(Boolean)
       : [];
 
-    // Calculate audience recipients
-    let audienceSql = 'SELECT DISTINCT c.id, c.name, c.phone FROM contacts c WHERE c.tenant_id = ?';
+    // Calculate eligible audience recipients (exclude opted-out contacts)
+    let audienceSql =
+      "SELECT DISTINCT c.id, c.name, c.phone FROM contacts c WHERE c.tenant_id = ? AND COALESCE(c.opt_in_status, 'opted_in') != 'opted_out'";
     const audienceParams: any[] = [user.tenant_id];
 
     if (cleanTargetType === 'groups' && cleanTargetIds.length > 0) {

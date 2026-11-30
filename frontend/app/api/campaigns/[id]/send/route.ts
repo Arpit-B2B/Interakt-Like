@@ -38,8 +38,9 @@ export async function POST(
     const targetIds: number[] = parseJson(campaign.target_ids, []);
     const templateParams = parseJson(campaign.template_params, {});
 
-    // Resolve audience recipients
-    let audienceSql = 'SELECT DISTINCT c.id, c.name, c.phone FROM contacts c WHERE c.tenant_id = ?';
+    // Resolve eligible audience recipients (exclude opted-out contacts)
+    let audienceSql =
+      "SELECT DISTINCT c.id, c.name, c.phone FROM contacts c WHERE c.tenant_id = ? AND COALESCE(c.opt_in_status, 'opted_in') != 'opted_out'";
     const audienceParams: any[] = [user.tenant_id];
 
     if (targetType === 'groups' && targetIds.length > 0) {

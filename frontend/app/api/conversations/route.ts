@@ -166,6 +166,8 @@ export async function GET(request: NextRequest) {
               c.last_message_at, c.window_expires_at, c.unread_count,
               ct.id as ct_id, ct.name as ct_name, ct.phone as ct_phone, ct.company as ct_company,
               ct.lead_score as ct_lead_score, ct.lead_category as ct_lead_category,
+              COALESCE(ct.opt_in_status, 'opted_in') as ct_opt_in_status,
+              ct.opt_out_reason as ct_opt_out_reason,
               u.id as u_id, u.name as u_name, u.email as u_email, u.role as u_role, u.avatar as u_avatar,
               tm.id as tm_id, tm.name as tm_name
        FROM conversations c
@@ -255,6 +257,8 @@ export async function GET(request: NextRequest) {
           company: conv.ct_company,
           lead_score: conv.ct_lead_score,
           lead_category: conv.ct_lead_category,
+          opt_in_status: conv.ct_opt_in_status || 'opted_in',
+          opt_out_reason: conv.ct_opt_out_reason || null,
           tags: tagsByContact[conv.ct_id] || [],
         },
         assigned_user: conv.u_id

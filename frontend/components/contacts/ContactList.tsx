@@ -14,6 +14,8 @@ import {
   Users,
   Table,
   LayoutGrid,
+  ShieldCheck,
+  ShieldOff,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -23,6 +25,8 @@ interface Props {
   onOpenImportModal?: () => void;
   searchTerm: string;
   setSearchTerm: (s: string) => void;
+  optInFilter?: 'all' | 'opted_in' | 'opted_out' | 'pending';
+  setOptInFilter?: (v: 'all' | 'opted_in' | 'opted_out' | 'pending') => void;
 }
 
 export default function ContactList({
@@ -31,6 +35,8 @@ export default function ContactList({
   onOpenImportModal,
   searchTerm,
   setSearchTerm,
+  optInFilter = 'all',
+  setOptInFilter,
 }: Props) {
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
@@ -79,7 +85,28 @@ export default function ContactList({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {setOptInFilter && (
+            <select
+              value={optInFilter}
+              onChange={(e) => setOptInFilter(e.target.value as any)}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none"
+            >
+              <option value="all">All Consent</option>
+              <option value="opted_in">Opted In</option>
+              <option value="opted_out">Opted Out</option>
+              <option value="pending">Pending</option>
+            </select>
+          )}
+
+          <Link
+            href="/contacts/opt-in-out"
+            className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Opt-In/Out List</span>
+          </Link>
+
           {onOpenImportModal && (
             <button
               onClick={onOpenImportModal}
@@ -143,17 +170,34 @@ export default function ContactList({
                     </span>
                   </td>
                   <td className="py-3 px-4">
-                    <span
-                      className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold capitalize ${
-                        contact.status === 'customer'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : contact.status === 'lead'
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {contact.status}
-                    </span>
+                    <div className="flex flex-col items-start gap-1">
+                      <span
+                        className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold capitalize ${
+                          contact.status === 'customer'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : contact.status === 'lead'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {contact.status}
+                      </span>
+                      {contact.opt_in_status === 'opted_out' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[9px] font-bold bg-rose-100 text-rose-700">
+                          <ShieldOff className="w-2.5 h-2.5" />
+                          <span>Opted Out</span>
+                        </span>
+                      ) : contact.opt_in_status === 'pending' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[9px] font-bold bg-amber-100 text-amber-700">
+                          <span>Consent Pending</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700">
+                          <ShieldCheck className="w-2.5 h-2.5" />
+                          <span>Opted In</span>
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex flex-wrap gap-1">

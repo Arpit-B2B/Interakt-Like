@@ -154,6 +154,18 @@ export default function Sidebar() {
                 <span className="w-1.5 h-1.5 rounded-full bg-current" />
                 <span>Contact Groups</span>
               </Link>
+
+              <Link
+                href="/contacts/opt-in-out"
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-all ${
+                  pathname.startsWith('/contacts/opt-in-out')
+                    ? 'text-emerald-400 font-bold bg-emerald-500/10'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                <span>Opt-In / Opt-Out</span>
+              </Link>
             </div>
           )}
         </div>
