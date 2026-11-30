@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/apiClient';
 import { ContactGroup, Tag, WhatsAppTemplate } from '@/lib/types';
@@ -20,6 +20,12 @@ import {
   Smartphone,
   Eye,
   Check,
+  Upload,
+  Image as ImageIcon,
+  Video,
+  Link2,
+  Paperclip,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -38,10 +44,26 @@ export default function CampaignWizard() {
 
   // Templates
   const [templates, setTemplates] = useState<any[]>([]);
-  const [templateFilter, setTemplateFilter] = useState<'all' | 'approved' | 'submitted'>('all');
+  const [templateFilter, setTemplateFilter] = useState<'all' | 'approved' | 'submitted' | 'media'>('all');
   const [selectedTemplate, setSelectedTemplate] = useState<any | null>(null);
   const [templateVariables, setTemplateVariables] = useState<string[]>([]);
   const [variableMappings, setVariableMappings] = useState<Record<string, string>>({});
+
+  // Media Header Attachment (for IMAGE / DOCUMENT / VIDEO templates)
+  const [mediaHeader, setMediaHeader] = useState<{
+    type: 'IMAGE' | 'DOCUMENT' | 'VIDEO';
+    source: 'upload' | 'url' | 'sample';
+    file_path?: string;
+    url?: string;
+    file_name?: string;
+    mime_type?: string;
+    file_size?: number;
+  } | null>(null);
+  const [mediaInputMode, setMediaInputMode] = useState<'upload' | 'url'>('upload');
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [showStep5MediaEditor, setShowStep5MediaEditor] = useState(false);
+  const mediaFileInputRef = useRef<HTMLInputElement>(null);
 
   // Audience
   const [targetType, setTargetType] = useState<'all' | 'groups' | 'tags' | 'contacts'>('all');
@@ -115,6 +137,79 @@ export default function CampaignWizard() {
       }
     }
     setVariableMappings(initialMap);
+    setMediaHeader(null);
+    setMediaError(null);
+    setMediaInputMode('upload');
+    setShowStep5MediaEditor(false);
+  };
+
+  const selectedHeaderType = selectedTemplate?.header?.type as
+    | 'IMAGE'
+    | 'DOCUMENT'
+    | 'VIDEO'
+    | 'TEXT'
+    | undefined;
+  const hasMediaHeader = Boolean(
+    selectedHeaderType && ['IMAGE', 'DOCUMENT', 'VIDEO'].includes(selectedHeaderType)
+  );
+
+  const handleMediaFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedHeaderType || !hasMediaHeader) return;
+
+    setUploadingMedia(true);
+    setMediaError(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('expected_type', selectedHeaderType);
+      const res = await api.postFormData('/campaigns/upload-media', formData);
+      setMediaHeader({
+        type: selectedHeaderType as 'IMAGE' | 'DOCUMENT' | 'VIDEO',
+        source: 'upload',
+        file_path: res.file_path,
+        file_name: res.file_name,
+        mime_type: res.file_type,
+        file_size: res.file_size,
+      });
+    } catch (err: any) {
+      setMediaError(err.message || 'Failed to upload attachment');
+    } finally {
+      setUploadingMedia(false);
+      if (mediaFileInputRef.current) {
+        mediaFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleUseSampleMedia = () => {
+    if (!selectedHeaderType || !hasMediaHeader) return;
+    setMediaError(null);
+    if (selectedHeaderType === 'IMAGE') {
+      setMediaHeader({
+        type: 'IMAGE',
+        source: 'sample',
+        file_path: '/samples/sample_showcase.jpg',
+        file_name: 'sample_showcase.jpg',
+        mime_type: 'image/jpeg',
+      });
+    } else if (selectedHeaderType === 'DOCUMENT') {
+      setMediaHeader({
+        type: 'DOCUMENT',
+        source: 'sample',
+        file_path: '/samples/sample_invoice.pdf',
+        file_name: 'sample_invoice.pdf',
+        mime_type: 'application/pdf',
+      });
+    } else if (selectedHeaderType === 'VIDEO') {
+      setMediaHeader({
+        type: 'VIDEO',
+        source: 'sample',
+        file_path: '/samples/sample_walkthrough.mp4',
+        file_name: 'sample_walkthrough.mp4',
+        mime_type: 'video/mp4',
+      });
+    }
   };
 
   // Re-calculate audience preview on audience selection change
@@ -180,6 +275,7 @@ export default function CampaignWizard() {
         description: description.trim(),
         template_id: selectedTemplate.id,
         template_params: variableMappings,
+        media_header: hasMediaHeader && mediaHeader ? mediaHeader : null,
         target_type: targetType,
         target_ids: selectedTargetIds,
         send_now: sendTiming === 'now',
@@ -193,14 +289,208 @@ export default function CampaignWizard() {
     }
   };
 
+  const mediaAcceptAttr =
+    selectedHeaderType === 'IMAGE'
+      ? 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp'
+      : selectedHeaderType === 'VIDEO'
+      ? 'video/mp4,video/3gpp,.mp4,.3gp'
+      : '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt';
+
+  const mediaTemplates = templates.filter(
+    (t) => t.header?.type && ['IMAGE', 'DOCUMENT', 'VIDEO'].includes(t.header.type)
+  );
+
+  const activeMediaPreviewUrl = mediaHeader?.file_path || mediaHeader?.url || '';
+
+  const renderMediaAttachmentControls = () => {
+    if (!hasMediaHeader || !selectedHeaderType) return null;
+
+    return (
+      <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700">
+              {selectedHeaderType === 'IMAGE' ? (
+                <ImageIcon className="w-4 h-4" />
+              ) : selectedHeaderType === 'VIDEO' ? (
+                <Video className="w-4 h-4" />
+              ) : (
+                <FileText className="w-4 h-4" />
+              )}
+            </div>
+            <div>
+              <div className="text-xs font-bold text-slate-900">
+                Template {selectedHeaderType === 'IMAGE' ? 'Image' : selectedHeaderType === 'VIDEO' ? 'Video' : 'Document / PDF'} Attachment
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Upload a file directly or paste a public HTTPS link to attach to every broadcast message.
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setMediaInputMode('upload')}
+              className={`px-2.5 py-1 rounded-md transition flex items-center gap-1 ${
+                mediaInputMode === 'upload'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Upload className="w-3 h-3" />
+              <span>Upload</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMediaInputMode('url')}
+              className={`px-2.5 py-1 rounded-md transition flex items-center gap-1 ${
+                mediaInputMode === 'url'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Link2 className="w-3 h-3" />
+              <span>URL</span>
+            </button>
+          </div>
+        </div>
+
+        {mediaError && (
+          <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-[11px] font-semibold">
+            {mediaError}
+          </div>
+        )}
+
+        {mediaInputMode === 'upload' ? (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={uploadingMedia}
+                onClick={() => mediaFileInputRef.current?.click()}
+                className="px-3.5 py-2 bg-white hover:bg-emerald-50 border border-dashed border-emerald-400 text-emerald-700 rounded-xl text-xs font-bold transition flex items-center gap-2 disabled:opacity-50"
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+                <span>
+                  {uploadingMedia
+                    ? 'Uploading...'
+                    : mediaHeader
+                    ? `Replace ${selectedHeaderType.toLowerCase()}`
+                    : `Choose ${selectedHeaderType === 'IMAGE' ? 'Image (JPG/PNG)' : selectedHeaderType === 'VIDEO' ? 'Video (MP4)' : 'Document (PDF/DOC)'}`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleUseSampleMedia}
+                className="px-3 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded-xl text-[11px] font-semibold transition"
+              >
+                Use Sample {selectedHeaderType === 'IMAGE' ? 'Image' : selectedHeaderType === 'VIDEO' ? 'Video' : 'PDF'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <input
+              type="url"
+              value={mediaHeader?.source === 'url' ? mediaHeader.url || '' : ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                setMediaError(null);
+                if (!val.trim()) {
+                  setMediaHeader(null);
+                } else {
+                  setMediaHeader({
+                    type: selectedHeaderType as 'IMAGE' | 'DOCUMENT' | 'VIDEO',
+                    source: 'url',
+                    url: val.trim(),
+                    file_name:
+                      mediaHeader?.file_name ||
+                      val.trim().split('/').pop()?.split('?')[0] ||
+                      (selectedHeaderType === 'DOCUMENT' ? 'Document.pdf' : 'media'),
+                  });
+                }
+              }}
+              placeholder={`https://example.com/${selectedHeaderType === 'IMAGE' ? 'banner.jpg' : selectedHeaderType === 'VIDEO' ? 'promo.mp4' : 'brochure.pdf'}`}
+              className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+            />
+            {selectedHeaderType === 'DOCUMENT' && mediaHeader?.source === 'url' && (
+              <input
+                type="text"
+                value={mediaHeader.file_name || ''}
+                onChange={(e) =>
+                  setMediaHeader((prev) =>
+                    prev ? { ...prev, file_name: e.target.value } : prev
+                  )
+                }
+                placeholder="Document display filename (e.g. Product_Catalog.pdf)"
+                className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-emerald-500"
+              />
+            )}
+          </div>
+        )}
+
+        {/* Current Selected Attachment Chip / Preview */}
+        {mediaHeader && (
+          <div className="p-2.5 bg-white border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {selectedHeaderType === 'IMAGE' && activeMediaPreviewUrl ? (
+                <img
+                  src={activeMediaPreviewUrl}
+                  alt={mediaHeader.file_name || 'Header image'}
+                  className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0"
+                />
+              ) : (
+                <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  {selectedHeaderType === 'VIDEO' ? (
+                    <Video className="w-4 h-4" />
+                  ) : (
+                    <FileText className="w-4 h-4" />
+                  )}
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {mediaHeader.file_name || mediaHeader.url || 'Attached media'}
+                </div>
+                <div className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                  <span className="uppercase font-semibold text-emerald-700">{mediaHeader.source}</span>
+                  {mediaHeader.file_size ? (
+                    <span>• {(mediaHeader.file_size / 1024).toFixed(1)} KB</span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMediaHeader(null)}
+              title="Remove attachment"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-12">
+      <input
+        ref={mediaFileInputRef}
+        type="file"
+        accept={mediaAcceptAttr}
+        onChange={handleMediaFileUpload}
+        className="hidden"
+      />
       {/* Wizard Step Progress Tracker */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
         {[
           { step: 1, title: 'Details' },
           { step: 2, title: 'Template' },
-          { step: 3, title: 'Variables' },
+          { step: 3, title: 'Variables & Media' },
           { step: 4, title: 'Audience' },
           { step: 5, title: 'Review & Send' },
         ].map((s, idx) => (
@@ -366,10 +656,11 @@ export default function CampaignWizard() {
             </div>
 
             {/* Template Filter Pills */}
-            <div className="flex items-center gap-1.5 self-start sm:self-auto">
+            <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-auto">
               {[
                 { id: 'all', label: `All (${templates.length})` },
                 { id: 'approved', label: `Approved (${templates.filter((t: any) => t.status === 'approved').length})` },
+                { id: 'media', label: `Media / Docs (${mediaTemplates.length})` },
                 { id: 'submitted', label: `In Review (${templates.filter((t: any) => t.status === 'submitted').length})` },
               ].map((f) => (
                 <button
@@ -398,6 +689,9 @@ export default function CampaignWizard() {
                 .filter((tpl) => {
                   if (templateFilter === 'approved') return tpl.status === 'approved';
                   if (templateFilter === 'submitted') return tpl.status === 'submitted';
+                  if (templateFilter === 'media') {
+                    return tpl.header?.type && ['IMAGE', 'DOCUMENT', 'VIDEO'].includes(tpl.header.type);
+                  }
                   return true;
                 })
                 .map((tpl) => {
@@ -531,29 +825,63 @@ export default function CampaignWizard() {
                   return;
                 }
                 setError(null);
-                setCurrentStep(templateVariables.length > 0 ? 3 : 4);
+                setCurrentStep(templateVariables.length > 0 || hasMediaHeader ? 3 : 4);
               }}
               className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
             >
-              <span>{templateVariables.length > 0 ? 'Next: Map Variables' : 'Next: Audience'}</span>
+              <span>
+                {templateVariables.length > 0 || hasMediaHeader
+                  ? 'Next: Variables & Media'
+                  : 'Next: Audience'}
+              </span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 3: Map Variables */}
+      {/* STEP 3: Map Variables & Media Attachment */}
       {currentStep === 3 && (
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5">
           <div>
-            <h3 className="text-base font-bold text-slate-900">Map Personalization Variables</h3>
+            <h3 className="text-base font-bold text-slate-900">
+              {hasMediaHeader ? 'Attach Campaign Media & Map Variables' : 'Map Personalization Variables'}
+            </h3>
             <p className="text-xs text-slate-500">
-              Customize dynamic placeholders in your template with contact attributes or fixed promo text.
+              {hasMediaHeader
+                ? 'Upload an image, document (PDF), or video for your template header and customize dynamic variables.'
+                : 'Customize dynamic placeholders in your template with contact attributes or fixed promo text.'}
             </p>
           </div>
 
-          <div className="space-y-4 max-w-lg">
-            {templateVariables.map((v) => (
+          {hasMediaHeader && renderMediaAttachmentControls()}
+
+          {!hasMediaHeader && mediaTemplates.length > 0 && (
+            <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="font-bold">Want to attach an Image, Document (PDF), or Video?</div>
+                <div className="text-[11px] text-blue-700">
+                  Switch to a media-header template to send campaign files:
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {mediaTemplates.slice(0, 3).map((mt) => (
+                  <button
+                    key={mt.id}
+                    type="button"
+                    onClick={() => handleSelectTemplate(mt)}
+                    className="px-2.5 py-1 bg-white hover:bg-blue-100 border border-blue-300 rounded-lg text-[11px] font-bold text-blue-800 transition"
+                  >
+                    {mt.header?.type === 'IMAGE' ? '📷' : mt.header?.type === 'VIDEO' ? '🎥' : '📄'} {mt.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {templateVariables.length > 0 && (
+            <div className="space-y-4 max-w-lg">
+              {templateVariables.map((v) => (
               <div key={v} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-xs text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md font-mono">
@@ -600,7 +928,8 @@ export default function CampaignWizard() {
                 </div>
               </div>
             ))}
-          </div>
+            </div>
+          )}
 
           {/* Sample Preview */}
           <div className="p-4 bg-emerald-50/60 border border-emerald-200 rounded-xl space-y-1">
@@ -751,7 +1080,7 @@ export default function CampaignWizard() {
           <div className="pt-4 border-t border-slate-100 flex justify-between">
             <button
               type="button"
-              onClick={() => setCurrentStep(templateVariables.length > 0 ? 3 : 2)}
+              onClick={() => setCurrentStep(templateVariables.length > 0 || hasMediaHeader ? 3 : 2)}
               className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition flex items-center gap-1"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -802,13 +1131,32 @@ export default function CampaignWizard() {
                   <span className="text-slate-500">Audience:</span>
                   <span className="font-bold text-emerald-700">{audienceCount} contacts</span>
                 </div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between pb-2 border-b border-slate-200">
                   <span className="text-slate-500">Schedule:</span>
                   <span className="font-bold text-purple-700 capitalize">
                     {sendTiming === 'now' ? 'Instant Dispatch' : `Scheduled for ${scheduledAt}`}
                   </span>
                 </div>
+                {hasMediaHeader && (
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-200 gap-2">
+                    <span className="text-slate-500 shrink-0">Attachment:</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-bold text-slate-900 truncate max-w-[160px]">
+                        {mediaHeader?.file_name || mediaHeader?.url || `Default ${selectedHeaderType}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowStep5MediaEditor((prev) => !prev)}
+                        className="px-2 py-0.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 rounded-md font-bold text-[10px] shrink-0 transition"
+                      >
+                        {showStep5MediaEditor ? 'Done' : mediaHeader ? 'Change' : 'Attach File'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
+
+              {hasMediaHeader && showStep5MediaEditor && renderMediaAttachmentControls()}
 
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 flex items-start gap-2">
                 <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -839,20 +1187,79 @@ export default function CampaignWizard() {
                 {selectedTemplate?.header && (
                   <div className="rounded-xl overflow-hidden bg-slate-50 border border-slate-200 p-2 text-center">
                     {selectedTemplate.header.type === 'IMAGE' ? (
-                      <div className="py-5 bg-gradient-to-br from-blue-50 to-indigo-100 rounded-lg flex flex-col items-center justify-center text-blue-700">
-                        <span className="text-2xl">📷</span>
-                        <span className="text-[11px] font-bold mt-1">Image Attachment Header</span>
-                      </div>
+                      activeMediaPreviewUrl ? (
+                        <div className="rounded-lg overflow-hidden">
+                          <img
+                            src={activeMediaPreviewUrl}
+                            alt={mediaHeader?.file_name || 'Campaign image'}
+                            className="w-full max-h-48 object-cover rounded-lg"
+                          />
+                        </div>
+                      ) : (
+                        <div className="py-5 bg-gradient-to-br from-blue-50 to-indigo-100 rounded-lg flex flex-col items-center justify-center text-blue-700">
+                          <span className="text-2xl">📷</span>
+                          <span className="text-[11px] font-bold mt-1">Image Attachment Header</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowStep5MediaEditor(true)}
+                            className="mt-2 px-3 py-1 bg-white/90 hover:bg-white text-blue-700 border border-blue-200 rounded-lg text-[10px] font-bold shadow-xs transition"
+                          >
+                            + Upload Image / URL
+                          </button>
+                        </div>
+                      )
                     ) : selectedTemplate.header.type === 'VIDEO' ? (
-                      <div className="py-5 bg-gradient-to-br from-purple-50 to-pink-100 rounded-lg flex flex-col items-center justify-center text-purple-700">
-                        <span className="text-2xl">🎥</span>
-                        <span className="text-[11px] font-bold mt-1">Video Attachment Header</span>
-                      </div>
+                      activeMediaPreviewUrl ? (
+                        <video
+                          src={activeMediaPreviewUrl}
+                          controls
+                          className="w-full max-h-48 rounded-lg bg-black"
+                        />
+                      ) : (
+                        <div className="py-5 bg-gradient-to-br from-purple-50 to-pink-100 rounded-lg flex flex-col items-center justify-center text-purple-700">
+                          <span className="text-2xl">🎥</span>
+                          <span className="text-[11px] font-bold mt-1">Video Attachment Header</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowStep5MediaEditor(true)}
+                            className="mt-2 px-3 py-1 bg-white/90 hover:bg-white text-purple-700 border border-purple-200 rounded-lg text-[10px] font-bold shadow-xs transition"
+                          >
+                            + Upload Video / URL
+                          </button>
+                        </div>
+                      )
                     ) : selectedTemplate.header.type === 'DOCUMENT' ? (
-                      <div className="py-3 px-3 bg-gradient-to-br from-amber-50 to-orange-100 rounded-lg flex items-center justify-center gap-2 text-amber-800">
-                        <span className="text-lg">📄</span>
-                        <span className="text-xs font-bold">Document Attachment (PDF)</span>
-                      </div>
+                      mediaHeader ? (
+                        <div className="py-2.5 px-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-between gap-2 text-amber-900">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText className="w-5 h-5 text-amber-700 shrink-0" />
+                            <div className="text-left min-w-0">
+                              <div className="text-xs font-bold truncate">
+                                {mediaHeader.file_name || 'Document.pdf'}
+                              </div>
+                              {mediaHeader.file_size ? (
+                                <div className="text-[10px] text-amber-700">
+                                  {(mediaHeader.file_size / 1024).toFixed(1)} KB
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="py-3 px-3 bg-gradient-to-br from-amber-50 to-orange-100 rounded-lg flex flex-col items-center justify-center gap-1.5 text-amber-800">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-lg">📄</span>
+                            <span className="text-xs font-bold">Document Attachment (PDF)</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowStep5MediaEditor(true)}
+                            className="px-3 py-1 bg-white/90 hover:bg-white text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold shadow-xs transition"
+                          >
+                            + Upload PDF / Document
+                          </button>
+                        </div>
+                      )
                     ) : (
                       <div className="font-bold text-xs text-slate-900 text-left px-1">
                         {selectedTemplate.header.text}

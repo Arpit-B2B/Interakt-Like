@@ -118,6 +118,7 @@ export async function POST(request: NextRequest) {
       description,
       template_id,
       template_params,
+      media_header,
       target_type,
       target_ids,
       scheduled_at,
@@ -185,6 +186,10 @@ export async function POST(request: NextRequest) {
     }
 
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const storedParams: Record<string, any> = {
+      ...(template_params || {}),
+      ...(media_header ? { __media_header: media_header } : {}),
+    };
 
     const res = await execute(
       `INSERT INTO campaigns 
@@ -195,7 +200,7 @@ export async function POST(request: NextRequest) {
         name.trim(),
         description ? description.trim() : null,
         template_id,
-        JSON.stringify(template_params || {}),
+        JSON.stringify(storedParams),
         cleanTargetType,
         JSON.stringify(cleanTargetIds),
         initialStatus,
@@ -211,7 +216,7 @@ export async function POST(request: NextRequest) {
 
     // If send_now is true, execute dispatch immediately
     if (send_now && audienceCount > 0) {
-      await executeCampaignDispatch(campaignId, user, template, template_params || {}, targetRecipients);
+      await executeCampaignDispatch(campaignId, user, template, storedParams, targetRecipients);
     }
 
     return NextResponse.json(

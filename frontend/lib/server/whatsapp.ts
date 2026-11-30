@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { query, queryOne, execute, toIsoString, parseJson } from './db';
 
 export interface WhatsAppWindowDetails {
@@ -81,6 +83,115 @@ export async function verifyMetaWebhook(
   }
 
   return null;
+}
+
+/**
+ * Resolve a local /storage/... or /samples/... path to a public HTTPS URL (via ngrok or env)
+ */
+export async function resolvePublicMediaUrl(filePathOrUrl: string): Promise<string> {
+  if (!filePathOrUrl) return filePathOrUrl;
+  if (filePathOrUrl.startsWith('http://') || filePathOrUrl.startsWith('https://')) {
+    return filePathOrUrl;
+  }
+  const normalizedPath = filePathOrUrl.startsWith('/') ? filePathOrUrl : `/${filePathOrUrl}`;
+  if (process.env.NEXT_PUBLIC_APP_URL && process.env.NEXT_PUBLIC_APP_URL.startsWith('https://')) {
+    return `${process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, '')}${normalizedPath}`;
+  }
+  try {
+    const res = await fetch('http://127.0.0.1:4040/api/tunnels', {
+      signal: AbortSignal.timeout(400),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const httpsTunnel = data?.tunnels?.find((t: any) =>
+        String(t.public_url || '').startsWith('https://')
+      );
+      if (httpsTunnel?.public_url) {
+        return `${String(httpsTunnel.public_url).replace(/\/$/, '')}${normalizedPath}`;
+      }
+    }
+  } catch {
+    // ignore local ngrok lookup error
+  }
+  return `https://scuttle-surfboard-sixteen.ngrok-free.dev${normalizedPath}`;
+}
+
+/**
+ * Upload a local file from /public to Meta WhatsApp Media API and return its persistent media_id
+ */
+export async function uploadMediaToMeta({
+  tenantId,
+  localFilePath,
+  mimeType,
+  fileName,
+}: {
+  tenantId: number;
+  localFilePath: string;
+  mimeType?: string;
+  fileName?: string;
+}): Promise<{ success: boolean; mediaId?: string; error?: string }> {
+  try {
+    const account = await queryOne<any>(
+      "SELECT phone_number_id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
+      [tenantId]
+    );
+
+    if (!account?.phone_number_id || !account?.encrypted_access_token) {
+      return { success: false, error: 'No active WhatsApp Cloud API account connected.' };
+    }
+
+    const publicRoot = path.resolve(process.cwd(), 'public');
+    const rel = localFilePath.replace(/^\/+/, '');
+    const resolvedFile = path.resolve(publicRoot, rel);
+    if (!resolvedFile.startsWith(publicRoot + path.sep)) {
+      return { success: false, error: 'Invalid media file path.' };
+    }
+
+    const fileBuffer = await fs.promises.readFile(resolvedFile);
+    const resolvedName = fileName || path.basename(resolvedFile);
+    const ext = path.extname(resolvedName).toLowerCase();
+    const resolvedMime =
+      mimeType ||
+      (ext === '.pdf'
+        ? 'application/pdf'
+        : ext === '.png'
+        ? 'image/png'
+        : ext === '.webp'
+        ? 'image/webp'
+        : ext === '.mp4'
+        ? 'video/mp4'
+        : ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : 'application/octet-stream');
+
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', resolvedMime);
+    form.append('file', new Blob([fileBuffer], { type: resolvedMime }), resolvedName);
+
+    const metaRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(account.phone_number_id)}/media`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${account.encrypted_access_token}`,
+        },
+        body: form,
+      }
+    );
+
+    const metaData = await metaRes.json();
+    if (!metaRes.ok || metaData.error || !metaData.id) {
+      return {
+        success: false,
+        error: metaData.error?.message || 'Failed to upload media to Meta WhatsApp API.',
+      };
+    }
+
+    return { success: true, mediaId: metaData.id };
+  } catch (err: any) {
+    return { success: false, error: err.message || 'Media upload error.' };
+  }
 }
 
 /**

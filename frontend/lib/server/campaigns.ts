@@ -1,11 +1,11 @@
 import { query, queryOne, execute, parseJson } from './db';
-import { sendMetaWhatsAppMessage } from './whatsapp';
+import { sendMetaWhatsAppMessage, uploadMediaToMeta, resolvePublicMediaUrl } from './whatsapp';
 
 export async function executeCampaignDispatch(
   campaignId: number,
   user: any,
   template: any,
-  templateParams: Record<string, string>,
+  templateParams: Record<string, any>,
   recipients: Array<{ id: number; name: string; phone: string }>
 ) {
   let sentCount = 0;
@@ -23,6 +23,99 @@ export async function executeCampaignDispatch(
   );
 
   const headerData = typeof template.header === 'string' ? parseJson(template.header, null) : template.header;
+  const mediaHeader = templateParams?.__media_header || null;
+
+  // Separate real body template variables (numeric/named keys) from internal config (__*)
+  const varEntries = Object.entries(templateParams || {}).filter(([k]) => !k.startsWith('__'));
+
+  // Resolve media header once for the whole campaign batch
+  let resolvedHeaderParam: any = null;
+  let attachmentDisplayMeta: {
+    attachment_url: string;
+    file_name: string;
+    file_size?: number;
+    mime_type?: string;
+    is_local_file?: boolean;
+  } | null = null;
+
+  if (headerData && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerData.type)) {
+    const headerTypeUpper = String(headerData.type).toUpperCase();
+    const paramType = headerTypeUpper.toLowerCase();
+
+    const defaultSampleByType: Record<string, { path: string; name: string; mime: string }> = {
+      IMAGE: { path: '/samples/sample_showcase.jpg', name: 'sample_showcase.jpg', mime: 'image/jpeg' },
+      DOCUMENT: { path: '/samples/sample_invoice.pdf', name: 'sample_invoice.pdf', mime: 'application/pdf' },
+      VIDEO: { path: '/samples/sample_walkthrough.mp4', name: 'sample_walkthrough.mp4', mime: 'video/mp4' },
+    };
+
+    let localFilePath: string | null = mediaHeader?.file_path || null;
+    let externalUrl: string | null = mediaHeader?.url || null;
+    let fileName: string = mediaHeader?.file_name || defaultSampleByType[headerTypeUpper]?.name || 'attachment';
+    let mimeType: string | undefined = mediaHeader?.mime_type || defaultSampleByType[headerTypeUpper]?.mime;
+    let fileSize: number | undefined = mediaHeader?.file_size;
+
+    if (!localFilePath && !externalUrl) {
+      const exampleHandle = headerData.example?.header_handle?.[0];
+      if (exampleHandle && !String(exampleHandle).includes('scontent.whatsapp.net')) {
+        externalUrl = exampleHandle;
+      } else {
+        const sample = defaultSampleByType[headerTypeUpper];
+        if (sample) {
+          localFilePath = sample.path;
+          fileName = sample.name;
+          mimeType = sample.mime;
+        }
+      }
+    }
+
+    if (localFilePath) {
+      // Upload once directly to Meta Media API (most reliable); fall back to public URL if upload fails
+      const metaUpload = await uploadMediaToMeta({
+        tenantId: user.tenant_id,
+        localFilePath,
+        mimeType,
+        fileName,
+      });
+
+      const mediaObj: Record<string, any> =
+        metaUpload.success && metaUpload.mediaId
+          ? { id: metaUpload.mediaId }
+          : { link: await resolvePublicMediaUrl(localFilePath) };
+
+      if (paramType === 'document' && fileName) {
+        mediaObj.filename = fileName;
+      }
+
+      resolvedHeaderParam = {
+        type: paramType,
+        [paramType]: mediaObj,
+      };
+
+      attachmentDisplayMeta = {
+        attachment_url: localFilePath,
+        file_name: fileName,
+        file_size: fileSize,
+        mime_type: mimeType,
+        is_local_file: true,
+      };
+    } else if (externalUrl) {
+      const mediaObj: Record<string, any> = { link: externalUrl };
+      if (paramType === 'document' && fileName) {
+        mediaObj.filename = fileName;
+      }
+      resolvedHeaderParam = {
+        type: paramType,
+        [paramType]: mediaObj,
+      };
+      attachmentDisplayMeta = {
+        attachment_url: externalUrl,
+        file_name: fileName,
+        file_size: fileSize,
+        mime_type: mimeType,
+        is_local_file: false,
+      };
+    }
+  }
 
   for (const recipient of recipients) {
     try {
@@ -30,8 +123,8 @@ export async function executeCampaignDispatch(
       let renderedText = template.body || '';
 
       // Replace variable mappings: {{1}}, {{2}}, etc.
-      for (const [varNum, mappedVal] of Object.entries(templateParams)) {
-        let val = mappedVal;
+      for (const [varNum, rawVal] of varEntries) {
+        let val = String(rawVal ?? '');
         if (val === '{{contact.name}}' || val === 'Name' || !val) {
           val = recipient.name || 'Valued Customer';
         } else if (val === '{{contact.phone}}' || val === 'Phone') {
@@ -44,12 +137,20 @@ export async function executeCampaignDispatch(
       // 2. Build Meta template components payload
       const components: any[] = [];
 
+      // Header parameters (if media header resolved)
+      if (resolvedHeaderParam) {
+        components.push({
+          type: 'header',
+          parameters: [resolvedHeaderParam],
+        });
+      }
+
       // Body parameters
       const bodyParams: any[] = [];
-      const varKeys = Object.keys(templateParams).sort((a, b) => Number(a) - Number(b));
+      const varKeys = varEntries.map(([k]) => k).sort((a, b) => Number(a) - Number(b));
       if (varKeys.length > 0) {
         for (const k of varKeys) {
-          let textVal = templateParams[k];
+          let textVal = String(templateParams[k] ?? '');
           if (textVal === '{{contact.name}}' || textVal === 'Name' || !textVal) {
             textVal = recipient.name || 'Valued Customer';
           } else if (textVal === '{{contact.phone}}' || textVal === 'Phone') {
@@ -67,23 +168,6 @@ export async function executeCampaignDispatch(
           type: 'body',
           parameters: bodyParams,
         });
-      }
-
-      // Header parameters (if media header present)
-      if (headerData && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerData.type)) {
-        const handle = headerData.example?.header_handle?.[0];
-        if (handle) {
-          const paramType = headerData.type.toLowerCase();
-          components.push({
-            type: 'header',
-            parameters: [
-              {
-                type: paramType,
-                [paramType]: { link: handle },
-              },
-            ],
-          });
-        }
       }
 
       // 3. Find or create conversation for this contact
@@ -117,6 +201,20 @@ export async function executeCampaignDispatch(
         const metaMsgId = metaResult.metaMessageId;
         const msgNow = utcNow();
 
+        const messageMeta = {
+          campaign_id: campaignId,
+          template_name: template.name,
+          template_language: template.language || 'en_US',
+          ...(attachmentDisplayMeta
+            ? {
+                attachment_url: attachmentDisplayMeta.attachment_url,
+                file_name: attachmentDisplayMeta.file_name,
+                file_size: attachmentDisplayMeta.file_size,
+                mime_type: attachmentDisplayMeta.mime_type,
+              }
+            : {}),
+        };
+
         // Record outbound message in messages table
         const msgRes = await execute(
           `INSERT INTO messages 
@@ -128,11 +226,28 @@ export async function executeCampaignDispatch(
             user.id,
             renderedText,
             metaMsgId,
-            JSON.stringify({ campaign_id: campaignId, template_name: template.name }),
+            JSON.stringify(messageMeta),
             msgNow,
             msgNow,
           ]
         );
+
+        if (attachmentDisplayMeta && attachmentDisplayMeta.is_local_file) {
+          await execute(
+            `INSERT INTO message_attachments (tenant_id, message_id, file_name, file_path, file_type, file_size, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              user.tenant_id,
+              msgRes.insertId,
+              attachmentDisplayMeta.file_name,
+              attachmentDisplayMeta.attachment_url,
+              attachmentDisplayMeta.mime_type || 'application/octet-stream',
+              Number(attachmentDisplayMeta.file_size || 0),
+              msgNow,
+              msgNow,
+            ]
+          );
+        }
 
         await execute(
           'UPDATE conversations SET last_message_at = ?, updated_at = ? WHERE id = ?',
