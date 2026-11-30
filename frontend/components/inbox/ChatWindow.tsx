@@ -34,6 +34,7 @@ import AssignAgentModal from '@/components/inbox/AssignAgentModal';
 import SendTemplateModal from '@/components/inbox/SendTemplateModal';
 import MessageInfoModal from '@/components/inbox/MessageInfoModal';
 import EditMessageModal from '@/components/inbox/EditMessageModal';
+import DeleteMessageModal, { DeleteMessageScope } from '@/components/inbox/DeleteMessageModal';
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
@@ -69,10 +70,17 @@ export default function ChatWindow({
   const [showTemplateModal, setShowTemplateModal] = useState(false);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const pendingInitialScrollConvIdRef = useRef<number | null>(null);
+  const prevLastMsgIdRef = useRef<number | null>(null);
+  const scrollOnSendRef = useRef<boolean>(false);
+  const isAtBottomRef = useRef<boolean>(true);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
   const [selectedInfoMessage, setSelectedInfoMessage] = useState<Message | null>(null);
   const [selectedEditMessage, setSelectedEditMessage] = useState<Message | null>(null);
+  const [selectedDeleteMessage, setSelectedDeleteMessage] = useState<Message | null>(null);
   const [activeDropdownMsgId, setActiveDropdownMsgId] = useState<number | null>(null);
   const [activeReactionPickerMsgId, setActiveReactionPickerMsgId] = useState<number | null>(null);
 
@@ -99,16 +107,10 @@ export default function ChatWindow({
     }
   };
 
-  const handleDeleteMessage = async (msg: Message) => {
-    setActiveDropdownMsgId(null);
+  const handleConfirmDelete = async (messageId: number, scope: DeleteMessageScope) => {
     if (!conversation) return;
-    if (!confirm('Are you sure you want to delete this message? It will be marked as deleted.')) return;
-    try {
-      await api.delete(`/conversations/${conversation.id}/messages/${msg.id}`);
-      if (onRefreshConversation) onRefreshConversation();
-    } catch (err: any) {
-      alert(err.message || 'Failed to delete message');
-    }
+    await api.delete(`/conversations/${conversation.id}/messages/${messageId}`, { scope });
+    if (onRefreshConversation) onRefreshConversation();
   };
 
   const handleSaveEdit = async (messageId: number, newText: string) => {
@@ -121,13 +123,51 @@ export default function ChatWindow({
     messagesEndRef.current?.scrollIntoView({ behavior });
   };
 
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom <= 80;
+    isAtBottomRef.current = atBottom;
+    setShowScrollToBottom(!atBottom);
+  };
+
   useEffect(() => {
-    scrollToBottom('auto');
+    if (!conversation?.id) {
+      pendingInitialScrollConvIdRef.current = null;
+      prevLastMsgIdRef.current = null;
+      return;
+    }
+    pendingInitialScrollConvIdRef.current = conversation.id;
+    prevLastMsgIdRef.current = null;
+    isAtBottomRef.current = true;
+    setShowScrollToBottom(false);
   }, [conversation?.id]);
 
   useEffect(() => {
-    scrollToBottom('smooth');
-  }, [messages?.length, messages]);
+    if (!conversation?.id || !messages || messages.length === 0) return;
+
+    const firstConvId = messages[0]?.conversation_id;
+    if (firstConvId && firstConvId !== conversation.id) return;
+
+    const lastMsgId = messages[messages.length - 1]?.id ?? null;
+
+    if (pendingInitialScrollConvIdRef.current === conversation.id) {
+      pendingInitialScrollConvIdRef.current = null;
+      prevLastMsgIdRef.current = lastMsgId;
+      scrollToBottom('auto');
+      return;
+    }
+
+    if (scrollOnSendRef.current) {
+      scrollOnSendRef.current = false;
+      prevLastMsgIdRef.current = lastMsgId;
+      scrollToBottom('smooth');
+      return;
+    }
+
+    prevLastMsgIdRef.current = lastMsgId;
+  }, [conversation?.id, messages]);
 
   if (!conversation) {
     return (
@@ -164,6 +204,7 @@ export default function ChatWindow({
 
     setIsSending(true);
     try {
+      scrollOnSendRef.current = true;
       if (activeTab === 'note') {
         await onSendNote(inputText);
       } else {
@@ -173,6 +214,7 @@ export default function ChatWindow({
       setInputText('');
       removeSelectedFile();
     } catch (err: any) {
+      scrollOnSendRef.current = false;
       alert(err.message || 'Failed to send message');
     } finally {
       setIsSending(false);
@@ -189,6 +231,7 @@ export default function ChatWindow({
   ) => {
     setIsSending(true);
     try {
+      scrollOnSendRef.current = true;
       await onSendMessage(
         templateText,
         'template',
@@ -203,6 +246,7 @@ export default function ChatWindow({
       );
       setShowTemplateModal(false);
     } catch (err: any) {
+      scrollOnSendRef.current = false;
       alert(err.message || 'Failed to send template');
     } finally {
       setIsSending(false);
@@ -366,7 +410,12 @@ export default function ChatWindow({
       </div>
 
       {/* 3. Messages Stream (Clean Wrap, Colored WhatsApp Receipts, Media Attachments) */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-100/70">
+      <div className="relative flex-1 min-h-0 flex flex-col">
+      <div
+        ref={messagesContainerRef}
+        onScroll={handleMessagesScroll}
+        className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-100/70"
+      >
         {messages.map((msg) => {
           if (msg.is_internal_note) {
             return (
@@ -402,12 +451,12 @@ export default function ChatWindow({
             <div
               key={msg.id}
               className={`group relative flex items-end gap-1.5 ${
-                isInbound ? 'justify-start' : 'justify-end flex-row-reverse'
+                isInbound ? 'justify-start' : 'justify-end'
               }`}
             >
               {/* Inbound Contact Avatar */}
               {isInbound && (
-                <div className="w-7 h-7 rounded-full bg-slate-300 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0 self-end mb-1">
+                <div className="order-1 w-7 h-7 rounded-full bg-slate-300 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0 self-end mb-1">
                   {conversation.contact.name.charAt(0)}
                 </div>
               )}
@@ -415,6 +464,8 @@ export default function ChatWindow({
               {/* WhatsApp Action Buttons (Hover or Popover Open) */}
               <div
                 className={`flex items-center gap-1 transition-opacity self-center ${
+                  isInbound ? 'order-3' : 'order-1'
+                } ${
                   activeDropdownMsgId === msg.id || activeReactionPickerMsgId === msg.id
                     ? 'opacity-100'
                     : 'opacity-0 group-hover:opacity-100'
@@ -518,7 +569,8 @@ export default function ChatWindow({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleDeleteMessage(msg);
+                            setActiveDropdownMsgId(null);
+                            setSelectedDeleteMessage(msg);
                           }}
                           className="w-full px-3 py-1.5 text-left hover:bg-rose-50 text-rose-600 flex items-center gap-2 transition"
                         >
@@ -533,7 +585,7 @@ export default function ChatWindow({
 
               {/* Message Bubble Column (Bubble + Reactions + Failure Chip) */}
               <div
-                className={`flex flex-col ${
+                className={`order-2 flex flex-col ${
                   isInbound ? 'items-start' : 'items-end'
                 } max-w-[85%] md:max-w-[65%] lg:max-w-[60%]`}
               >
@@ -639,9 +691,20 @@ export default function ChatWindow({
 
                   {/* Message text content */}
                   {isDeleted ? (
-                    <p className="italic opacity-80 flex items-center gap-1.5 text-xs py-0.5 select-none">
+                    <p
+                      className="italic opacity-80 flex items-center gap-1.5 text-xs py-0.5 select-none"
+                      title={
+                        msg.metadata?.deleted_by
+                          ? `Deleted for everyone by ${msg.metadata.deleted_by}`
+                          : 'Deleted for everyone'
+                      }
+                    >
                       <span className="opacity-70">🚫</span>
-                      <span>This message was deleted</span>
+                      <span>
+                        {msg.metadata?.deleted_by_customer
+                          ? 'Customer deleted this message'
+                          : 'This message was deleted'}
+                      </span>
                     </p>
                   ) : (
                     msg.message && (
@@ -755,6 +818,19 @@ export default function ChatWindow({
           );
         })}
         <div ref={messagesEndRef} />
+      </div>
+
+      {showScrollToBottom && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom('smooth')}
+          title="Jump to latest messages"
+          className="absolute bottom-3 right-4 z-20 flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-200 shadow-md text-xs font-semibold transition"
+        >
+          <ChevronDown className="w-3.5 h-3.5 text-emerald-600" />
+          <span>Latest</span>
+        </button>
+      )}
       </div>
 
       {/* 4. Composer (Clean, Attachments, WhatsApp & Notes) */}
@@ -908,6 +984,14 @@ export default function ChatWindow({
         onClose={() => setSelectedEditMessage(null)}
         message={selectedEditMessage}
         onSave={handleSaveEdit}
+      />
+
+      {/* WhatsApp Delete Message Modal (Delete for Everyone / Delete for Me) */}
+      <DeleteMessageModal
+        isOpen={!!selectedDeleteMessage}
+        onClose={() => setSelectedDeleteMessage(null)}
+        message={selectedDeleteMessage}
+        onConfirmDelete={handleConfirmDelete}
       />
     </div>
   );

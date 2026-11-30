@@ -13,10 +13,13 @@ export async function executeCampaignDispatch(
   let readCount = 0;
   let failedCount = 0;
 
+  const utcNow = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const startStr = utcNow();
+
   // Mark campaign started_at if not already set
   await execute(
-    "UPDATE campaigns SET status = 'processing', started_at = COALESCE(started_at, NOW()), updated_at = NOW() WHERE id = ?",
-    [campaignId]
+    "UPDATE campaigns SET status = 'processing', started_at = COALESCE(started_at, ?), updated_at = ? WHERE id = ?",
+    [startStr, startStr, campaignId]
   );
 
   const headerData = typeof template.header === 'string' ? parseJson(template.header, null) : template.header;
@@ -89,11 +92,13 @@ export async function executeCampaignDispatch(
         [user.tenant_id, recipient.id]
       );
 
+      const dispatchNow = utcNow();
+
       if (!conv) {
         const convRes = await execute(
           `INSERT INTO conversations (tenant_id, contact_id, status, last_message_at, unread_count, created_at, updated_at)
-           VALUES (?, ?, 'open', NOW(), 0, NOW(), NOW())`,
-          [user.tenant_id, recipient.id]
+           VALUES (?, ?, 'open', ?, 0, ?, ?)`,
+          [user.tenant_id, recipient.id, dispatchNow, dispatchNow, dispatchNow]
         );
         conv = { id: convRes.insertId };
       }
@@ -110,12 +115,13 @@ export async function executeCampaignDispatch(
 
       if (metaResult.success && metaResult.metaMessageId) {
         const metaMsgId = metaResult.metaMessageId;
+        const msgNow = utcNow();
 
         // Record outbound message in messages table
         const msgRes = await execute(
           `INSERT INTO messages 
            (tenant_id, conversation_id, sender_id, direction, message_type, message, status, meta_message_id, metadata, created_at, updated_at)
-           VALUES (?, ?, ?, 'outbound', 'template', ?, 'sent', ?, ?, NOW(), NOW())`,
+           VALUES (?, ?, ?, 'outbound', 'template', ?, 'sent', ?, ?, ?, ?)`,
           [
             user.tenant_id,
             conv.id,
@@ -123,53 +129,64 @@ export async function executeCampaignDispatch(
             renderedText,
             metaMsgId,
             JSON.stringify({ campaign_id: campaignId, template_name: template.name }),
+            msgNow,
+            msgNow,
           ]
+        );
+
+        await execute(
+          'UPDATE conversations SET last_message_at = ?, updated_at = ? WHERE id = ?',
+          [msgNow, msgNow, conv.id]
         );
 
         // Insert campaign recipient log
         await execute(
           `INSERT INTO campaign_recipients 
            (tenant_id, campaign_id, contact_id, phone, status, message_id, meta_message_id, rendered_message, sent_at, created_at)
-           VALUES (?, ?, ?, ?, 'sent', ?, ?, ?, NOW(), NOW())`,
-          [user.tenant_id, campaignId, recipient.id, recipient.phone, msgRes.insertId, metaMsgId, renderedText]
+           VALUES (?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)`,
+          [user.tenant_id, campaignId, recipient.id, recipient.phone, msgRes.insertId, metaMsgId, renderedText, msgNow, msgNow]
         );
 
         sentCount++;
       } else {
         // Meta API returned an error
         const errMsg = metaResult.error || 'Meta Cloud API rejected message dispatch';
+        const failNow = utcNow();
         failedCount++;
 
         await execute(
           `INSERT INTO campaign_recipients 
            (tenant_id, campaign_id, contact_id, phone, status, error_message, created_at)
-           VALUES (?, ?, ?, ?, 'failed', ?, NOW())`,
-          [user.tenant_id, campaignId, recipient.id, recipient.phone, errMsg]
+           VALUES (?, ?, ?, ?, 'failed', ?, ?)`,
+          [user.tenant_id, campaignId, recipient.id, recipient.phone, errMsg, failNow]
         );
       }
     } catch (err: any) {
       console.error(`Failed to send campaign message to ${recipient.phone}:`, err);
+      const errNow = utcNow();
       failedCount++;
       await execute(
         `INSERT INTO campaign_recipients 
          (tenant_id, campaign_id, contact_id, phone, status, error_message, created_at)
-         VALUES (?, ?, ?, ?, 'failed', ?, NOW())`,
-        [user.tenant_id, campaignId, recipient.id, recipient.phone, err.message || 'Dispatch failure']
+         VALUES (?, ?, ?, ?, 'failed', ?, ?)`,
+        [user.tenant_id, campaignId, recipient.id, recipient.phone, err.message || 'Dispatch failure', errNow]
       );
     }
   }
+
+  const endStr = utcNow();
 
   // 5. Finalize campaign status and counters
   await execute(
     `UPDATE campaigns
      SET status = 'completed',
-         completed_at = NOW(),
+         completed_at = ?,
          sent_count = ?,
          delivered_count = ?,
          read_count = ?,
          failed_count = ?,
-         updated_at = NOW()
+         updated_at = ?
      WHERE id = ?`,
-    [sentCount, deliveredCount, readCount, failedCount, campaignId]
+    [endStr, sentCount, deliveredCount, readCount, failedCount, endStr, campaignId]
   );
 }

@@ -23,7 +23,8 @@ export function getWindowDetails(windowExpiresAt: string | null | undefined): Wh
     };
   }
 
-  const expiresTime = new Date(windowExpiresAt).getTime();
+  const normalizedIso = toIsoString(windowExpiresAt) || windowExpiresAt;
+  const expiresTime = new Date(normalizedIso).getTime();
   const now = Date.now();
 
   if (now >= expiresTime) {
@@ -363,6 +364,38 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
 
     if (!fromNumber || !metaMessageId) continue;
 
+    // Handle inbound message revocation ("Delete for everyone" from customer)
+    const revokeOriginalId =
+      (type === 'revoke' && msg.revoke?.original_message_id) ||
+      (type === 'unsupported' &&
+        msg.unsupported?.type === 'revoke' &&
+        (msg.unsupported?.original_message_id || msg.context?.id)) ||
+      null;
+
+    if (revokeOriginalId) {
+      const targetMsg = await queryOne<any>(
+        'SELECT id, metadata FROM messages WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
+        [tenantId, revokeOriginalId]
+      );
+      if (targetMsg) {
+        const meta: any = parseJson(targetMsg.metadata, {});
+        meta.is_deleted = true;
+        meta.deleted_scope = 'everyone';
+        meta.deleted_by = profileName;
+        meta.deleted_by_customer = true;
+        meta.deleted_at = now;
+        meta.revoke_event_id = metaMessageId;
+        delete meta.attachment_url;
+        delete meta.file_name;
+
+        await execute(
+          'UPDATE messages SET message = ?, metadata = ?, updated_at = ? WHERE id = ?',
+          ['🚫 This message was deleted', JSON.stringify(meta), now, targetMsg.id]
+        );
+      }
+      continue;
+    }
+
     // Handle inbound emoji reaction
     if (type === 'reaction' && msg.reaction?.message_id) {
       const targetMetaId = msg.reaction.message_id;
@@ -459,6 +492,8 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
       textBody = msg.image?.caption || '[Image]';
     } else if (type === 'document') {
       textBody = msg.document?.filename || '[Document]';
+    } else if (type === 'unsupported' && msg.unsupported?.type === 'revoke') {
+      textBody = '🚫 Customer deleted a message on WhatsApp';
     } else {
       textBody = `[${type.charAt(0).toUpperCase() + type.slice(1)} message]`;
     }
@@ -470,7 +505,7 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
       [
         tenantId,
         conversation.id,
-        type === 'text' ? 'text' : 'document',
+        type === 'text' || type === 'unsupported' ? 'text' : 'document',
         textBody,
         metaMessageId,
         JSON.stringify(msg),

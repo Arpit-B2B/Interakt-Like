@@ -43,7 +43,7 @@ export async function GET(
        FROM messages m
        LEFT JOIN users u ON m.sender_id = u.id
        WHERE m.conversation_id = ? AND m.tenant_id = ?
-       ORDER BY m.created_at ASC`,
+       ORDER BY m.created_at ASC, m.id ASC`,
       [conversation.id, user.tenant_id]
     );
 
@@ -67,28 +67,34 @@ export async function GET(
       }
     }
 
-    const result = messages.map((m) => ({
-      id: m.id,
-      tenant_id: m.tenant_id,
-      conversation_id: m.conversation_id,
-      sender_id: m.sender_id,
-      direction: m.direction,
-      message_type: m.message_type,
-      message: m.message,
-      status: m.status,
-      meta_message_id: m.meta_message_id,
-      is_internal_note: Boolean(m.is_internal_note),
-      metadata: parseJson(m.metadata, null),
-      created_at: toIsoString(m.created_at),
-      sender: m.u_id
-        ? {
-            id: m.u_id,
-            name: m.u_name,
-            avatar: m.u_avatar,
-          }
-        : null,
-      attachments: attachmentsByMsg[m.id] || [],
-    }));
+    const result = messages
+      .map((m) => ({
+        id: m.id,
+        tenant_id: m.tenant_id,
+        conversation_id: m.conversation_id,
+        sender_id: m.sender_id,
+        direction: m.direction,
+        message_type: m.message_type,
+        message: m.message,
+        status: m.status,
+        meta_message_id: m.meta_message_id,
+        is_internal_note: Boolean(m.is_internal_note),
+        metadata: parseJson<Record<string, any> | null>(m.metadata, null),
+        created_at: toIsoString(m.created_at),
+        sender: m.u_id
+          ? {
+              id: m.u_id,
+              name: m.u_name,
+              avatar: m.u_avatar,
+            }
+          : null,
+        attachments: attachmentsByMsg[m.id] || [],
+      }))
+      .filter(
+        (m) =>
+          !Array.isArray(m.metadata?.deleted_for_users) ||
+          !m.metadata.deleted_for_users.includes(user.id)
+      );
 
     return NextResponse.json(result);
   } catch (error: any) {

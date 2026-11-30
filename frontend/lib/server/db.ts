@@ -64,10 +64,16 @@ export async function withTransaction<T>(
 }
 
 /**
- * Format database timestamp string into ISO 8601 string or null
+ * Format database timestamp string (stored in UTC) into ISO 8601 string or null
  */
 export function toIsoString(dateVal: any): string | null {
   if (!dateVal) return null;
+  if (typeof dateVal === 'string') {
+    const trimmed = dateVal.trim();
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(trimmed)) {
+      return `${trimmed.replace(' ', 'T')}Z`;
+    }
+  }
   const d = new Date(dateVal);
   return isNaN(d.getTime()) ? String(dateVal) : d.toISOString();
 }

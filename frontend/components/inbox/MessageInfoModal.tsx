@@ -208,6 +208,15 @@ export default function MessageInfoModal({
                 <span>Yes ({meta.edited_at ? new Date(meta.edited_at).toLocaleTimeString() : 'Recently'})</span>
               </div>
             )}
+            {meta.is_deleted && (
+              <div className="flex items-center justify-between text-rose-700 font-semibold">
+                <span>Deleted for everyone:</span>
+                <span>
+                  {meta.deleted_by ? `By ${meta.deleted_by}` : 'Yes'}
+                  {meta.deleted_at ? ` (${new Date(meta.deleted_at).toLocaleTimeString()})` : ''}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

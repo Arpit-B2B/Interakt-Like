@@ -189,7 +189,7 @@ export async function POST(request: NextRequest) {
     const res = await execute(
       `INSERT INTO campaigns 
        (tenant_id, name, description, template_id, template_params, target_type, target_ids, status, scheduled_at, started_at, total_recipients, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         user.tenant_id,
         name.trim(),
@@ -202,6 +202,8 @@ export async function POST(request: NextRequest) {
         scheduled_at ? new Date(scheduled_at).toISOString().slice(0, 19).replace('T', ' ') : null,
         send_now ? nowStr : null,
         audienceCount,
+        nowStr,
+        nowStr,
       ]
     );
 

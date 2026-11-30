@@ -51,7 +51,11 @@ export default function InboxPage() {
   };
 
   const handleSelectConversation = async (conv: Conversation) => {
+    const isSwitchingConv = conv.id !== selectedConv?.id;
     setSelectedConv(conv);
+    if (isSwitchingConv) {
+      setMessages([]);
+    }
     try {
       const [showRes, msgRes] = await Promise.all([
         api.get(`/conversations/${conv.id}`),
@@ -89,10 +93,15 @@ export default function InboxPage() {
           api.get(`/conversations/${selectedConv.id}`),
         ]);
         if (msgRes && Array.isArray(msgRes)) {
-          setMessages(msgRes);
+          setMessages((prev) => (JSON.stringify(prev) === JSON.stringify(msgRes) ? prev : msgRes));
         }
-        if (convRes?.data) {
-          setSelectedConv((prev) => (prev ? { ...prev, ...convRes.data } : prev));
+        const updatedConv = convRes?.conversation || convRes?.data;
+        if (updatedConv) {
+          setSelectedConv((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev, ...updatedConv };
+            return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+          });
         }
       } catch (err) {
         // silent poll

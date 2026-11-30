@@ -134,11 +134,45 @@ export async function DELETE(
       return NextResponse.json({ message: 'Message not found.' }, { status: 404 });
     }
 
+    const body = await request.json().catch(() => ({}));
+    const scope = body?.scope === 'me' ? 'me' : 'everyone';
+
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const meta: any = parseJson(message.metadata, {});
+
+    if (scope === 'me') {
+      const deletedForUsers: number[] = Array.isArray(meta.deleted_for_users)
+        ? meta.deleted_for_users
+        : [];
+      if (!deletedForUsers.includes(user.id)) {
+        deletedForUsers.push(user.id);
+      }
+      meta.deleted_for_users = deletedForUsers;
+
+      await execute(
+        'UPDATE messages SET metadata = ?, updated_at = ? WHERE id = ?',
+        [JSON.stringify(meta), now, message.id]
+      );
+
+      return NextResponse.json({
+        success: true,
+        scope: 'me',
+        message: 'Message deleted for you.',
+        data: {
+          id: message.id,
+          deleted_for_me: true,
+        },
+      });
+    }
+
     meta.is_deleted = true;
+    meta.deleted_scope = 'everyone';
     meta.deleted_at = now;
     meta.deleted_by = user.name;
+    meta.deleted_by_id = user.id;
+    delete meta.attachment_url;
+    delete meta.file_name;
+    delete meta.original_message;
 
     await execute(
       'UPDATE messages SET message = ?, metadata = ?, updated_at = ? WHERE id = ?',
@@ -147,10 +181,12 @@ export async function DELETE(
 
     return NextResponse.json({
       success: true,
-      message: 'Message marked as deleted.',
+      scope: 'everyone',
+      message: 'Message deleted for everyone in workspace.',
       data: {
         id: message.id,
         is_deleted: true,
+        deleted_scope: 'everyone',
       },
     });
   } catch (err: any) {
