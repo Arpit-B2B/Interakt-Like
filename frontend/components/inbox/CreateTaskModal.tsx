@@ -6,8 +6,8 @@ import { api } from '@/lib/apiClient';
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  contactId: number;
-  contactName: string;
+  contactId?: number;
+  contactName?: string;
   onSuccess: () => void;
 }
 
@@ -16,18 +16,36 @@ export default function CreateTaskModal({ isOpen, onClose, contactId, contactNam
   const [type, setType] = useState('follow_up');
   const [priority, setPriority] = useState('medium');
   const [dueDate, setDueDate] = useState('');
+  const [selectedContactId, setSelectedContactId] = useState<number | null>(contactId || null);
+  const [contacts, setContacts] = useState<any[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      if (contactId) {
+        setSelectedContactId(contactId);
+      } else {
+        api.get('/contacts?per_page=50').then((res) => {
+          const list = res.data || [];
+          setContacts(list);
+          if (list.length > 0 && !selectedContactId) {
+            setSelectedContactId(list[0].id);
+          }
+        });
+      }
+    }
+  }, [isOpen, contactId]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title) return;
+    if (!title || !selectedContactId) return;
 
     setIsSubmitting(true);
     try {
       await api.post('/tasks', {
-        contact_id: contactId,
+        contact_id: selectedContactId,
         title,
         type,
         priority,
@@ -46,9 +64,26 @@ export default function CreateTaskModal({ isOpen, onClose, contactId, contactNam
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
         <h3 className="font-bold text-base text-slate-900 mb-1">Schedule Follow-Up Task</h3>
-        <p className="text-xs text-slate-500 mb-4">
-          For Contact: <strong>{contactName}</strong>
-        </p>
+        {contactName ? (
+          <p className="text-xs text-slate-500 mb-4">
+            For Contact: <strong>{contactName}</strong>
+          </p>
+        ) : (
+          <div className="mb-4">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Select Contact</label>
+            <select
+              value={selectedContactId || ''}
+              onChange={(e) => setSelectedContactId(Number(e.target.value))}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none"
+            >
+              {contacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.phone})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

@@ -2,64 +2,126 @@
 
 import React, { useState } from 'react';
 import { Contact } from '@/lib/types';
-import { Search, Plus, MessageSquare, Phone, Mail, Building2, Flame } from 'lucide-react';
+import {
+  Search,
+  Plus,
+  MessageSquare,
+  Phone,
+  Mail,
+  Building2,
+  Flame,
+  Upload,
+  Users,
+  Table,
+  LayoutGrid,
+} from 'lucide-react';
 import Link from 'next/link';
 
 interface Props {
   contacts: Contact[];
   onOpenCreateModal: () => void;
+  onOpenImportModal?: () => void;
   searchTerm: string;
   setSearchTerm: (s: string) => void;
 }
 
-export default function ContactList({ contacts, onOpenCreateModal, searchTerm, setSearchTerm }: Props) {
+export default function ContactList({
+  contacts,
+  onOpenCreateModal,
+  onOpenImportModal,
+  searchTerm,
+  setSearchTerm,
+}: Props) {
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-      {/* Search & Actions Bar */}
+      {/* Search, View Switcher & Actions Bar */}
       <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-          <input
-            type="text"
-            placeholder="Search contacts by name, phone, email, or company..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
-          />
+        <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+            <input
+              type="text"
+              placeholder="Search contacts by name, phone, email, or company..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
+            />
+          </div>
+
+          {/* View Switcher Toggle */}
+          <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-bold shrink-0 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
+                viewMode === 'table'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Table className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Table</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition ${
+                viewMode === 'cards'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-blue-600" />
+              <span>Cards</span>
+            </button>
+          </div>
         </div>
 
-        <button
-          onClick={onOpenCreateModal}
-          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Contact</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenImportModal && (
+            <button
+              onClick={onOpenImportModal}
+              className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs"
+            >
+              <Upload className="w-4 h-4 text-slate-500" />
+              <span>Import Contacts</span>
+            </button>
+          )}
+
+          <button
+            onClick={onOpenCreateModal}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Contact</span>
+          </button>
+        </div>
       </div>
 
-      {/* Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
-            <tr>
-              <th className="py-3 px-4">Contact</th>
-              <th className="py-3 px-4">Company</th>
-              <th className="py-3 px-4">Phone / Email</th>
-              <th className="py-3 px-4">Lead Score</th>
-              <th className="py-3 px-4">Status</th>
-              <th className="py-3 px-4">Tags</th>
-              <th className="py-3 px-4 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-slate-700">
-            {contacts.length === 0 ? (
+      {/* Content Area */}
+      {contacts.length === 0 ? (
+        <div className="text-center py-12 text-slate-400 text-xs">
+          No contacts found matching search criteria.
+        </div>
+      ) : viewMode === 'table' ? (
+        /* TABLE VIEW (Default) */
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                <td colSpan={7} className="text-center py-8 text-slate-400">
-                  No contacts found matching search criteria.
-                </td>
+                <th className="py-3 px-4">Contact</th>
+                <th className="py-3 px-4">Company</th>
+                <th className="py-3 px-4">Phone / Email</th>
+                <th className="py-3 px-4">Lead Score</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Groups & Tags</th>
+                <th className="py-3 px-4 text-right">Actions</th>
               </tr>
-            ) : (
-              contacts.map((contact) => (
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-700">
+              {contacts.map((contact) => (
                 <tr key={contact.id} className="hover:bg-slate-50/80 transition">
                   <td className="py-3 px-4 font-bold text-slate-900 flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0">
@@ -95,6 +157,16 @@ export default function ContactList({ contacts, onOpenCreateModal, searchTerm, s
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex flex-wrap gap-1">
+                      {contact.groups?.map((g) => (
+                        <span
+                          key={g.id}
+                          className="px-2 py-0.5 rounded-md text-[10px] text-white font-bold inline-flex items-center gap-1 shadow-xs"
+                          style={{ backgroundColor: g.color || '#10B981' }}
+                        >
+                          <Users className="w-2.5 h-2.5" />
+                          <span>{g.name}</span>
+                        </span>
+                      ))}
                       {contact.tags?.map((t) => (
                         <span key={t.id} className="px-2 py-0.5 rounded text-[10px] bg-slate-100 text-slate-600 font-medium">
                           {t.name}
@@ -112,11 +184,99 @@ export default function ContactList({ contacts, onOpenCreateModal, searchTerm, s
                     </a>
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        /* CARDS GRID VIEW */
+        <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {contacts.map((contact) => (
+            <div
+              key={contact.id}
+              className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white hover:shadow-sm transition flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0">
+                      {contact.name.charAt(0)}
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-xs text-slate-900">{contact.name}</h4>
+                      {contact.company && (
+                        <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                          <Building2 className="w-3 h-3" />
+                          <span>{contact.company}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold capitalize ${
+                      contact.status === 'customer'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : contact.status === 'lead'
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {contact.status}
+                  </span>
+                </div>
+
+                <div className="space-y-1 text-xs text-slate-600 my-2">
+                  <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                    <Phone className="w-3 h-3 text-slate-400" />
+                    <span>{contact.phone}</span>
+                  </div>
+                  {contact.email && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                      <Mail className="w-3 h-3 text-slate-400" />
+                      <span className="truncate">{contact.email}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Groups & Tags */}
+                <div className="flex flex-wrap gap-1 mt-2">
+                  {contact.groups?.map((g) => (
+                    <span
+                      key={g.id}
+                      className="px-2 py-0.5 rounded-md text-[9px] text-white font-bold inline-flex items-center gap-1"
+                      style={{ backgroundColor: g.color || '#10B981' }}
+                    >
+                      <Users className="w-2.5 h-2.5" />
+                      <span>{g.name}</span>
+                    </span>
+                  ))}
+                  {contact.tags?.map((t) => (
+                    <span key={t.id} className="px-1.5 py-0.5 rounded text-[9px] bg-slate-200 text-slate-700 font-medium">
+                      {t.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-amber-50 text-amber-700 border border-amber-200">
+                  <Flame className="w-3 h-3 text-amber-500" />
+                  <span>Score {contact.lead_score}</span>
+                </span>
+
+                <a
+                  href="/inbox"
+                  className="inline-flex items-center gap-1 px-3 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 rounded-lg font-bold text-[11px] transition"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                </a>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

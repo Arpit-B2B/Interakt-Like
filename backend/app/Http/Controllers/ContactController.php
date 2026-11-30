@@ -13,15 +13,22 @@ class ContactController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $tenant = \App\Models\Tenant::find($user->tenant_id);
+        $allowPhoneSearch = $tenant?->settings['allow_phone_search'] ?? true;
+        $canSearchPhone = ($user->role !== 'agent') || $allowPhoneSearch;
+
         $query = Contact::with(['tags', 'owner:id,name']);
 
         if ($request->filled('search')) {
             $search = $request->query('search');
-            $query->where(function ($q) use ($search) {
+            $query->where(function ($q) use ($search, $canSearchPhone) {
                 $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('phone', 'like', "%{$search}%")
                   ->orWhere('email', 'like', "%{$search}%")
                   ->orWhere('company', 'like', "%{$search}%");
+                if ($canSearchPhone) {
+                    $q->orWhere('phone', 'like', "%{$search}%");
+                }
             });
         }
 

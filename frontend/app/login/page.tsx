@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { MessageSquare, Shield, User, ArrowRight, Lock, Check } from 'lucide-react';
 import Link from 'next/link';
+import { APP_NAME } from '@/lib/config';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -41,7 +42,7 @@ export default function LoginPage() {
           W
         </div>
         <h2 className="mt-4 text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-          Interakt SaaS Platform
+          {APP_NAME}
         </h2>
         <p className="mt-1 text-xs text-slate-400">
           WhatsApp Sales, CRM, Support & Team Workspace
@@ -96,45 +97,94 @@ export default function LoginPage() {
           {/* Quick Demo Credentials Picker */}
           <div className="pt-4 border-t border-slate-800/80">
             <span className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2.5 text-center">
-              Quick One-Click Demo Logins
+              One-Click Role Logins
             </span>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 text-left">
+              {/* System Admin */}
               <button
                 type="button"
                 onClick={() => fillCredentials('admin@abctech.com', 'password123')}
-                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 text-center transition group"
+                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition group text-left"
               >
-                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Admin</div>
-                <div className="text-[9px] text-slate-400 truncate">ABC Tech</div>
+                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">System Admin</div>
+                <div className="text-[9px] text-slate-400 truncate">All & Unassigned Chats</div>
               </button>
 
+              {/* Operations Head */}
+              <button
+                type="button"
+                onClick={() => fillCredentials('ops@abctech.com', 'password123')}
+                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition group text-left"
+              >
+                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Operations Head</div>
+                <div className="text-[9px] text-slate-400 truncate">Ops Oversight</div>
+              </button>
+
+              {/* Sales Line Manager */}
+              <button
+                type="button"
+                onClick={() => fillCredentials('saleslm@abctech.com', 'password123')}
+                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition group text-left"
+              >
+                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Sales LM</div>
+                <div className="text-[9px] text-slate-400 truncate">Personal & Sales Team</div>
+              </button>
+
+              {/* Purchase Line Manager */}
+              <button
+                type="button"
+                onClick={() => fillCredentials('purchaselm@abctech.com', 'password123')}
+                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition group text-left"
+              >
+                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Purchase LM</div>
+                <div className="text-[9px] text-slate-400 truncate">Personal & Purchase Team</div>
+              </button>
+
+              {/* Sales Exec */}
               <button
                 type="button"
                 onClick={() => fillCredentials('agent@abctech.com', 'password123')}
-                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 text-center transition group"
+                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition group text-left"
               >
-                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Agent</div>
-                <div className="text-[9px] text-slate-400 truncate">Rahul (Sales)</div>
+                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Sales Exec</div>
+                <div className="text-[9px] text-slate-400 truncate">Rahul Sharma (Agent)</div>
               </button>
 
+              {/* Purchase Exec */}
+              <button
+                type="button"
+                onClick={() => fillCredentials('purchase@abctech.com', 'password123')}
+                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition group text-left"
+              >
+                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Purchase Exec</div>
+                <div className="text-[9px] text-slate-400 truncate">Karan Singh (Agent)</div>
+              </button>
+            </div>
+
+            {/* Super Admin / Multi-tenant SaaS role commented out: this system is configured for in-house organization usage only. System Admin (Vikram Malhotra) is the highest authority. */}
+            {/*
+            <div className="mt-2 text-center">
               <button
                 type="button"
                 onClick={() => fillCredentials('superadmin@platform.com', 'password123')}
-                className="p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 text-center transition group"
+                className="w-full py-1.5 px-3 rounded-lg bg-slate-800/30 hover:bg-slate-800 border border-slate-700/40 text-center transition group flex items-center justify-center gap-1.5"
               >
-                <div className="text-[11px] font-bold text-white group-hover:text-emerald-400">Super Admin</div>
-                <div className="text-[9px] text-slate-400 truncate">Platform</div>
+                <span className="text-[10px] font-bold text-slate-300 group-hover:text-emerald-400">SaaS Super Admin:</span>
+                <span className="text-[10px] text-slate-400 font-mono">superadmin@platform.com</span>
               </button>
             </div>
+            */}
           </div>
 
+          {/* Multi-tenant tenant creation commented out for in-house organization deployment
           <div className="text-center text-xs text-slate-400 pt-2">
             Don't have a company workspace yet?{' '}
-            {/* <a href="/register" className="text-emerald-400 hover:underline font-semibold">
-              Create Tenant
-            </a> */}
             <Link href="/register" className="text-emerald-400 hover:underline font-semibold">Create Tenant</Link>
+          </div>
+          */}
+          <div className="text-center text-xs text-slate-500 pt-2 font-medium">
+            In-House Organization Platform • Access restricted to authorized team members
           </div>
         </div>
       </div>

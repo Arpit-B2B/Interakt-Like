@@ -15,6 +15,7 @@ class Subscription extends Model
         'tenant_id',
         'plan_id',
         'status',
+        'billing_cycle',
         'starts_at',
         'ends_at',
         'trial_ends_at',

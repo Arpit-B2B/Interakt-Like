@@ -4,15 +4,26 @@ import React, { useEffect, useState } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import RevenueRiskCard from '@/components/dashboard/RevenueRiskCard';
 import StatCards from '@/components/dashboard/StatCards';
+import CommunicationActivitySection from '@/components/dashboard/CommunicationActivitySection';
+import { StatCardSkeleton } from '@/components/ui/Skeleton';
 import { api } from '@/lib/apiClient';
 import { DashboardStats, RevenueRiskData } from '@/lib/types';
-import { MessageSquare, ArrowRight, Clock, Flame, CheckCircle2 } from 'lucide-react';
+import {
+  MessageSquare,
+  ArrowRight,
+  Clock,
+  Flame,
+  CheckCircle2,
+  Table,
+  List,
+} from 'lucide-react';
 import Link from 'next/link';
 
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [revenueRisk, setRevenueRisk] = useState<RevenueRiskData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [oppViewMode, setOppViewMode] = useState<'table' | 'list'>('table');
 
   useEffect(() => {
     Promise.all([
@@ -25,79 +36,186 @@ export default function DashboardPage() {
     });
   }, []);
 
+  const opportunitiesList = [
+    {
+      name: 'Rajesh Mehra',
+      company: 'TechCorp Enterprises',
+      score: 85,
+      snippet: 'Can you make it ₹17,800 if we confirm the purchase order today?',
+      status: '🟢 23h 45m left',
+      deal: '₹44,50,000',
+    },
+    {
+      name: 'Priya Sharma',
+      company: 'Apex Logistics Ltd',
+      score: 70,
+      snippet: 'Please provide quotation for barcode scanners (50 sets).',
+      status: '🟡 25m left',
+      deal: '₹12,50,000',
+    },
+    {
+      name: 'Amit Patel',
+      company: 'Patel Industries',
+      score: 60,
+      snippet: 'Hi Amit, following up on our quotation for server rack setup.',
+      status: '🔴 Window Closed',
+      deal: '₹5,92,000',
+    },
+  ];
+
   return (
     <AppLayout
-      title="Executive Sales Dashboard"
-      subtitle="Real-time WhatsApp conversations, revenue tracking, and risk intelligence"
+      title="Communication & Sales Dashboard"
+      subtitle="Real-time WhatsApp metrics, team queue distribution, and revenue risk intelligence"
     >
       <div className="space-y-6">
-        {/* Flagship Revenue Intelligence Card */}
-        <RevenueRiskCard data={revenueRisk} />
+        {/* Real WhatsApp Communication KPI Cards */}
+        {loading && !stats ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCardSkeleton />
+            <StatCardSkeleton />
+            <StatCardSkeleton />
+            <StatCardSkeleton />
+          </div>
+        ) : (
+          <StatCards stats={stats} />
+        )}
 
-        {/* High-level KPI Metric Cards */}
-        <StatCards stats={stats} />
+        {/* Real Message Volume Activity Table/Chart & Team Queue Distribution */}
+        <CommunicationActivitySection
+          trends={stats?.activity_trends}
+          teamDistribution={stats?.team_distribution}
+          resolvedToday={stats?.communication?.resolved_today}
+        />
+
+        {/* Flagship Revenue at Risk Intelligence Card */}
+        <RevenueRiskCard data={revenueRisk} />
 
         {/* Secondary Grid: Pipeline Summary & Quick Actions */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Quick Actions & High Intent Leads */}
           <div className="lg:col-span-2 bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
               <div className="flex items-center gap-2">
                 <Flame className="w-4 h-4 text-rose-500" />
                 <h3 className="font-bold text-sm text-slate-900">Recent High-Intent WhatsApp Opportunities</h3>
               </div>
-              <a href="/inbox" className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
-                <span>Open Shared Inbox</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </a>
-            </div>
 
-            <div className="divide-y divide-slate-100">
-              {[
-                {
-                  name: 'Rajesh Mehra',
-                  company: 'TechCorp Enterprises',
-                  score: 85,
-                  snippet: 'Can you make it ₹17,800 if we confirm the purchase order today?',
-                  status: '🟢 23h 45m left',
-                  deal: '₹44,50,000',
-                },
-                {
-                  name: 'Priya Sharma',
-                  company: 'Apex Logistics Ltd',
-                  score: 70,
-                  snippet: 'Please provide quotation for barcode scanners (50 sets).',
-                  status: '🟡 25m left',
-                  deal: '₹12,50,000',
-                },
-                {
-                  name: 'Amit Patel',
-                  company: 'Patel Industries',
-                  score: 60,
-                  snippet: 'Hi Amit, following up on our quotation for server rack setup.',
-                  status: '🔴 Window Closed',
-                  deal: '₹5,92,000',
-                },
-              ].map((item, idx) => (
-                <div key={idx} className="py-3.5 flex items-center justify-between hover:bg-slate-50 transition px-2 rounded-xl">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs text-slate-900">{item.name}</span>
-                      <span className="text-[11px] text-slate-500">({item.company})</span>
-                      <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200">
-                        Score {item.score}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 truncate max-w-md">{item.snippet}</p>
-                  </div>
-
-                  <div className="text-right space-y-1 shrink-0">
-                    <div className="text-xs font-black text-emerald-600">{item.deal}</div>
-                    <div className="text-[10px] font-bold text-slate-500">{item.status}</div>
-                  </div>
+              <div className="flex items-center gap-2">
+                {/* View switcher: Table vs List */}
+                <div className="inline-flex p-0.5 bg-slate-100 rounded-lg border border-slate-200 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setOppViewMode('table')}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition ${
+                      oppViewMode === 'table'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <Table className="w-3 h-3 text-emerald-600" />
+                    <span>Table</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOppViewMode('list')}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded-md transition ${
+                      oppViewMode === 'list'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <List className="w-3 h-3 text-blue-600" />
+                    <span>List</span>
+                  </button>
                 </div>
-              ))}
+
+                <a href="/inbox" className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
+                  <span>Inbox</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </a>
+              </div>
             </div>
+
+            {oppViewMode === 'table' ? (
+              /* TABLE VIEW (Default) */
+              <div className="border border-slate-100 rounded-xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="py-2.5 px-3">Lead / Company</th>
+                      <th className="py-2.5 px-3">Intent Score</th>
+                      <th className="py-2.5 px-3">Recent Message Snippet</th>
+                      <th className="py-2.5 px-3">24h Window</th>
+                      <th className="py-2.5 px-3">Opportunity</th>
+                      <th className="py-2.5 px-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {opportunitiesList.map((item, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/70 transition">
+                        <td className="py-2.5 px-3 font-bold text-slate-900">
+                          <div>{item.name}</div>
+                          <div className="text-[10px] text-slate-400 font-normal">{item.company}</div>
+                        </td>
+
+                        <td className="py-2.5 px-3">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-amber-50 text-amber-800 border border-amber-200">
+                            <Flame className="w-3 h-3 text-amber-500" />
+                            <span>Score {item.score}</span>
+                          </span>
+                        </td>
+
+                        <td className="py-2.5 px-3 text-slate-600 max-w-[200px] truncate">
+                          &ldquo;{item.snippet}&rdquo;
+                        </td>
+
+                        <td className="py-2.5 px-3 font-semibold text-[11px]">
+                          {item.status}
+                        </td>
+
+                        <td className="py-2.5 px-3 font-black text-emerald-600">
+                          {item.deal}
+                        </td>
+
+                        <td className="py-2.5 px-3 text-right">
+                          <Link
+                            href="/inbox"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-semibold transition border border-emerald-200"
+                          >
+                            <span>Chat</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              /* LIST VIEW */
+              <div className="divide-y divide-slate-100">
+                {opportunitiesList.map((item, idx) => (
+                  <div key={idx} className="py-3.5 flex items-center justify-between hover:bg-slate-50 transition px-2 rounded-xl">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-xs text-slate-900">{item.name}</span>
+                        <span className="text-[11px] text-slate-500">({item.company})</span>
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                          Score {item.score}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 truncate max-w-md">{item.snippet}</p>
+                    </div>
+
+                    <div className="text-right space-y-1 shrink-0">
+                      <div className="text-xs font-black text-emerald-600">{item.deal}</div>
+                      <div className="text-[10px] font-bold text-slate-500">{item.status}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Quick Shortcuts & Health Card */}
@@ -134,7 +252,7 @@ export default function DashboardPage() {
                     </div>
                     <div>
                       <div className="text-xs font-bold text-slate-900">Sales Pipeline</div>
-                      <div className="text-[10px] text-slate-500">Kanban deal tracker</div>
+                      <div className="text-[10px] text-slate-500">Table & Kanban deal tracker</div>
                     </div>
                   </div>
                   <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-purple-600" />

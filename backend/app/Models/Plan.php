@@ -14,7 +14,9 @@ class Plan extends Model
         'name',
         'slug',
         'price',
+        'price_yearly',
         'billing_cycle',
+        'features',
         'max_users',
         'max_contacts',
         'max_messages',
@@ -27,6 +29,8 @@ class Plan extends Model
 
     protected $casts = [
         'price' => 'decimal:2',
+        'price_yearly' => 'decimal:2',
+        'features' => 'array',
         'has_campaigns' => 'boolean',
         'has_ai' => 'boolean',
         'has_reports' => 'boolean',

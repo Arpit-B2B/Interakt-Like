@@ -1,0 +1,557 @@
+import { query, queryOne, execute, toIsoString, parseJson } from './db';
+
+export interface WhatsAppWindowDetails {
+  is_active: boolean;
+  status: 'active' | 'expiring_soon' | 'closed';
+  seconds_remaining: number;
+  time_remaining_formatted: string;
+  warning: string | null;
+  can_send_freeform: boolean;
+  expires_at: string | null;
+}
+
+export function getWindowDetails(windowExpiresAt: string | null | undefined): WhatsAppWindowDetails {
+  if (!windowExpiresAt) {
+    return {
+      is_active: false,
+      status: 'closed',
+      seconds_remaining: 0,
+      time_remaining_formatted: '0m',
+      warning: '24-Hour Window Closed. Only approved WhatsApp templates can be sent.',
+      can_send_freeform: false,
+      expires_at: null,
+    };
+  }
+
+  const expiresTime = new Date(windowExpiresAt).getTime();
+  const now = Date.now();
+
+  if (now >= expiresTime) {
+    return {
+      is_active: false,
+      status: 'closed',
+      seconds_remaining: 0,
+      time_remaining_formatted: '0m',
+      warning: '24-Hour Window Closed. Only approved WhatsApp templates can be sent.',
+      can_send_freeform: false,
+      expires_at: new Date(expiresTime).toISOString(),
+    };
+  }
+
+  const diffInSeconds = Math.floor((expiresTime - now) / 1000);
+  const hours = Math.floor(diffInSeconds / 3600);
+  const minutes = Math.floor((diffInSeconds % 3600) / 60);
+
+  const formatted = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+  const isExpiringSoon = diffInSeconds <= 1800; // 30 mins
+
+  return {
+    is_active: true,
+    status: isExpiringSoon ? 'expiring_soon' : 'active',
+    seconds_remaining: diffInSeconds,
+    time_remaining_formatted: formatted,
+    warning: isExpiringSoon
+      ? `Window expires in ${formatted}. Send pending messages or quotations soon.`
+      : null,
+    can_send_freeform: true,
+    expires_at: new Date(expiresTime).toISOString(),
+  };
+}
+
+export async function verifyMetaWebhook(
+  mode: string | null,
+  token: string | null,
+  challenge: string | null
+): Promise<string | null> {
+  const defaultVerifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || 'waba_webhook_secret_token';
+
+  if (mode === 'subscribe' && token === defaultVerifyToken) {
+    return challenge;
+  }
+
+  if (token) {
+    const account = await queryOne<any>(
+      'SELECT id FROM whatsapp_accounts WHERE webhook_verify_token = ? LIMIT 1',
+      [token]
+    );
+    if (account && mode === 'subscribe') {
+      return challenge;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Dispatch an outbound message via Meta WhatsApp Cloud API
+ */
+export async function sendMetaWhatsAppMessage({
+  tenantId,
+  toPhone,
+  messageType,
+  text,
+  templateName,
+  templateLanguage = 'en_US',
+  components,
+  mediaUrl,
+}: {
+  tenantId: number;
+  toPhone: string;
+  messageType: 'text' | 'template' | 'image' | 'document' | 'audio' | 'video';
+  text?: string;
+  templateName?: string;
+  templateLanguage?: string;
+  components?: any[];
+  mediaUrl?: string;
+}): Promise<{ success: boolean; metaMessageId?: string; error?: string }> {
+  try {
+    const account = await queryOne<any>(
+      "SELECT phone_number_id, encrypted_access_token, status FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
+      [tenantId]
+    );
+
+    if (!account || !account.phone_number_id || !account.encrypted_access_token) {
+      return { success: false, error: 'No active WhatsApp Cloud API account connected in workspace settings.' };
+    }
+
+    // Clean recipient phone number (Meta expects E.164 digits without plus or spaces)
+    let cleanPhone = toPhone.replace(/[^0-9]/g, '');
+    if (cleanPhone.length === 10 && !cleanPhone.startsWith('91')) {
+      cleanPhone = `91${cleanPhone}`;
+    }
+
+    let payload: any = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: cleanPhone,
+    };
+
+    if (messageType === 'template') {
+      let tName = templateName;
+      let tLang = templateLanguage || 'en_US';
+
+      if (!tName || tName === 'hello_world') {
+        // Prefer first approved custom business template
+        const fallbackTpl = await queryOne<any>(
+          "SELECT name, language FROM templates WHERE tenant_id = ? AND status = 'approved' AND name != 'hello_world' ORDER BY id ASC LIMIT 1",
+          [tenantId]
+        );
+        if (fallbackTpl) {
+          tName = fallbackTpl.name;
+          tLang = fallbackTpl.language || tLang;
+        } else {
+          tName = tName || 'hello_world';
+        }
+      }
+
+      payload.type = 'template';
+      payload.template = {
+        name: tName,
+        language: {
+          code: tLang,
+        },
+        ...(components && components.length > 0 ? { components } : {}),
+      };
+    } else if (messageType === 'image' && mediaUrl) {
+      payload.type = 'image';
+      payload.image = {
+        link: mediaUrl,
+        ...(text ? { caption: text } : {}),
+      };
+    } else if (messageType === 'document' && mediaUrl) {
+      payload.type = 'document';
+      payload.document = {
+        link: mediaUrl,
+        ...(text ? { caption: text } : {}),
+      };
+    } else {
+      payload.type = 'text';
+      payload.text = {
+        preview_url: false,
+        body: text || '',
+      };
+    }
+
+    const metaRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(account.phone_number_id)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${account.encrypted_access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+
+    const metaData = await metaRes.json();
+
+    if (!metaRes.ok || metaData.error) {
+      console.error('Meta Send Error:', metaData.error);
+      return {
+        success: false,
+        error: metaData.error?.message || 'Meta Cloud API rejected the message.',
+      };
+    }
+
+    const metaMessageId = metaData.messages?.[0]?.id;
+    return {
+      success: true,
+      metaMessageId,
+    };
+  } catch (err: any) {
+    console.error('sendMetaWhatsAppMessage exception:', err);
+    return {
+      success: false,
+      error: err.message || 'Network error while contacting Meta WhatsApp API.',
+    };
+  }
+}
+
+/**
+ * Dispatch or retract an emoji reaction on WhatsApp via Meta Cloud API
+ */
+export async function sendMetaReaction({
+  tenantId,
+  toPhone,
+  metaMessageId,
+  emoji,
+}: {
+  tenantId: number;
+  toPhone: string;
+  metaMessageId: string;
+  emoji: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const account = await queryOne<any>(
+      "SELECT phone_number_id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
+      [tenantId]
+    );
+
+    if (!account?.phone_number_id || !account?.encrypted_access_token) {
+      return { success: false, error: 'No active WhatsApp account connected.' };
+    }
+
+    let cleanPhone = toPhone.replace(/[^0-9]/g, '');
+    if (cleanPhone.length === 10 && !cleanPhone.startsWith('91')) {
+      cleanPhone = `91${cleanPhone}`;
+    }
+
+    const payload = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: cleanPhone,
+      type: 'reaction',
+      reaction: {
+        message_id: metaMessageId,
+        emoji: emoji || '', // empty string removes the reaction in WhatsApp
+      },
+    };
+
+    const metaRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(account.phone_number_id)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${account.encrypted_access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+
+    const metaData = await metaRes.json();
+    if (!metaRes.ok || metaData.error) {
+      console.warn('Meta reaction dispatch error:', metaData.error);
+      return { success: false, error: metaData.error?.message || 'Meta rejected reaction' };
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function processWebhookEvent(payload: any): Promise<void> {
+  const entries = payload?.entry || [];
+
+  for (const entry of entries) {
+    const changes = entry?.changes || [];
+
+    for (const change of changes) {
+      const field = change?.field;
+      const value = change?.value || {};
+
+      // 1. Handle WABA-level events: message_template_status_update
+      if (field === 'message_template_status_update') {
+        const wabaId = entry?.id;
+        const event = String(value?.event || '').toUpperCase(); // APPROVED, REJECTED, PAUSED
+        const templateId = String(value?.message_template_id || '');
+        const templateName = value?.message_template_name;
+        const templateLanguage = value?.message_template_language || 'en_US';
+
+        const account = await queryOne<any>(
+          'SELECT tenant_id FROM whatsapp_accounts WHERE whatsapp_business_account_id = ? LIMIT 1',
+          [wabaId]
+        );
+
+        if (account) {
+          const tenantId = account.tenant_id;
+          let newStatus: 'approved' | 'rejected' | 'submitted' = 'submitted';
+          if (event === 'APPROVED' || event === 'PAUSED') {
+            newStatus = 'approved';
+          } else if (event === 'REJECTED') {
+            newStatus = 'rejected';
+          }
+
+          const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+          await execute(
+            `UPDATE templates 
+             SET status = ?, meta_template_id = ?, updated_at = ?
+             WHERE tenant_id = ? AND (meta_template_id = ? OR (name = ? AND language = ?))`,
+            [newStatus, templateId, nowStr, tenantId, templateId, templateName, templateLanguage]
+          );
+        }
+        continue;
+      }
+
+      // 2. Handle phone-number level events (messages, message statuses)
+      const metadata = value?.metadata || {};
+      const phoneNumberId = metadata?.phone_number_id;
+
+      if (!phoneNumberId) continue;
+
+      const account = await queryOne<any>(
+        'SELECT tenant_id FROM whatsapp_accounts WHERE phone_number_id = ? LIMIT 1',
+        [phoneNumberId]
+      );
+
+      if (!account) {
+        console.warn(`WhatsApp Webhook: No account found for phone_number_id ${phoneNumberId}`);
+        continue;
+      }
+
+      const tenantId = account.tenant_id;
+
+      // Handle incoming messages
+      if (value.messages && Array.isArray(value.messages)) {
+        await handleIncomingMessages(value, tenantId);
+      }
+
+      // Handle message statuses (sent, delivered, read, failed)
+      if (value.statuses && Array.isArray(value.statuses)) {
+        await handleStatusUpdates(value.statuses, tenantId);
+      }
+    }
+  }
+}
+
+async function handleIncomingMessages(value: any, tenantId: number): Promise<void> {
+  const contactsData = value.contacts || [];
+  const profileName = contactsData[0]?.profile?.name || 'WhatsApp User';
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const windowExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 19)
+    .replace('T', ' ');
+
+  for (const msg of value.messages) {
+    const metaMessageId = msg.id;
+    const fromNumber = msg.from;
+    const type = msg.type || 'text';
+
+    if (!fromNumber || !metaMessageId) continue;
+
+    // Handle inbound emoji reaction
+    if (type === 'reaction' && msg.reaction?.message_id) {
+      const targetMetaId = msg.reaction.message_id;
+      const emoji = msg.reaction.emoji;
+      const targetMsg = await queryOne<any>(
+        'SELECT id, metadata FROM messages WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
+        [tenantId, targetMetaId]
+      );
+      if (targetMsg) {
+        const meta: any = parseJson(targetMsg.metadata, {});
+        let reactions: any[] = meta.reactions || [];
+        if (!emoji) {
+          // Empty emoji means reaction removed
+          reactions = reactions.filter((r: any) => r.from !== fromNumber);
+        } else {
+          const existingIdx = reactions.findIndex((r: any) => r.from === fromNumber);
+          if (existingIdx >= 0) {
+            reactions[existingIdx] = { emoji, from: fromNumber, name: profileName, at: now };
+          } else {
+            reactions.push({ emoji, from: fromNumber, name: profileName, at: now });
+          }
+        }
+        meta.reactions = reactions;
+        await execute('UPDATE messages SET metadata = ?, updated_at = ? WHERE id = ?', [
+          JSON.stringify(meta),
+          now,
+          targetMsg.id,
+        ]);
+      }
+      continue;
+    }
+
+    // Deduplication check
+    const existing = await queryOne(
+      'SELECT id FROM messages WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
+      [tenantId, metaMessageId]
+    );
+
+    if (existing) continue;
+
+    // Contact upsert with canonical phone formatting
+    const formattedFrom = fromNumber.startsWith('+') ? fromNumber : `+${fromNumber}`;
+    let contact = await queryOne<any>(
+      'SELECT id FROM contacts WHERE tenant_id = ? AND (phone = ? OR phone = ?) LIMIT 1',
+      [tenantId, formattedFrom, fromNumber]
+    );
+
+    if (!contact) {
+      try {
+        const contactRes = await execute(
+          `INSERT INTO contacts (tenant_id, name, phone, status, lead_score, lead_category, source, last_interaction_at, created_at, updated_at)
+           VALUES (?, ?, ?, 'lead', 20, 'warm', 'WhatsApp Inbound', ?, ?, ?)`,
+          [tenantId, profileName, formattedFrom, now, now, now]
+        );
+        contact = { id: contactRes.insertId };
+      } catch (insertErr: any) {
+        // In case of concurrent inbound message race condition
+        contact = await queryOne<any>(
+          'SELECT id FROM contacts WHERE tenant_id = ? AND (phone = ? OR phone = ?) LIMIT 1',
+          [tenantId, formattedFrom, fromNumber]
+        );
+      }
+    } else {
+      await execute('UPDATE contacts SET last_interaction_at = ? WHERE id = ?', [now, contact.id]);
+    }
+
+    // Conversation upsert
+    let conversation = await queryOne<any>(
+      'SELECT id, unread_count FROM conversations WHERE tenant_id = ? AND contact_id = ? LIMIT 1',
+      [tenantId, contact.id]
+    );
+
+    if (!conversation) {
+      const convRes = await execute(
+        `INSERT INTO conversations (tenant_id, contact_id, status, last_message_at, window_expires_at, unread_count, created_at, updated_at)
+         VALUES (?, ?, 'open', ?, ?, 1, ?, ?)`,
+        [tenantId, contact.id, now, windowExpiry, now, now]
+      );
+      conversation = { id: convRes.insertId, unread_count: 1 };
+    } else {
+      await execute(
+        `UPDATE conversations 
+         SET status = 'open', last_message_at = ?, window_expires_at = ?, unread_count = unread_count + 1, updated_at = ?
+         WHERE id = ?`,
+        [now, windowExpiry, now, conversation.id]
+      );
+    }
+
+    // Extract text body
+    let textBody = '';
+    if (type === 'text') {
+      textBody = msg.text?.body || '';
+    } else if (type === 'image') {
+      textBody = msg.image?.caption || '[Image]';
+    } else if (type === 'document') {
+      textBody = msg.document?.filename || '[Document]';
+    } else {
+      textBody = `[${type.charAt(0).toUpperCase() + type.slice(1)} message]`;
+    }
+
+    // Insert message
+    await execute(
+      `INSERT INTO messages (tenant_id, conversation_id, sender_id, direction, message_type, message, status, meta_message_id, is_internal_note, metadata, created_at, updated_at)
+       VALUES (?, ?, NULL, 'inbound', ?, ?, 'delivered', ?, 0, ?, ?, ?)`,
+      [
+        tenantId,
+        conversation.id,
+        type === 'text' ? 'text' : 'document',
+        textBody,
+        metaMessageId,
+        JSON.stringify(msg),
+        now,
+        now,
+      ]
+    );
+  }
+}
+
+async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<void> {
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  for (const statusObj of statuses) {
+    const metaMessageId = statusObj.id;
+    const newStatus = statusObj.status; // sent, delivered, read, failed
+    const errorObj = statusObj.errors?.[0] || null;
+
+    if (!metaMessageId || !newStatus) continue;
+
+    // 1. Update messages table with status and rich failure metadata
+    const msg = await queryOne<any>(
+      'SELECT id, metadata FROM messages WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
+      [tenantId, metaMessageId]
+    );
+
+    if (msg) {
+      const meta: any = parseJson(msg.metadata, {});
+      if (newStatus === 'failed' && errorObj) {
+        meta.error = {
+          code: errorObj.code || 0,
+          title: errorObj.title || 'Delivery Failure',
+          message: errorObj.message || errorObj.error_data?.details || 'Message could not be delivered by Meta',
+          details: errorObj.error_data?.details || null,
+        };
+        meta.failed_at = now;
+      } else if (newStatus === 'delivered') {
+        meta.delivered_at = now;
+      } else if (newStatus === 'read') {
+        meta.read_at = now;
+      }
+
+      await execute(
+        'UPDATE messages SET status = ?, metadata = ?, updated_at = ? WHERE id = ?',
+        [newStatus, JSON.stringify(meta), now, msg.id]
+      );
+    } else {
+      await execute(
+        'UPDATE messages SET status = ?, updated_at = ? WHERE tenant_id = ? AND meta_message_id = ?',
+        [newStatus, now, tenantId, metaMessageId]
+      );
+    }
+
+    // 2. Update campaign_recipients table if part of a campaign
+    const errorStr = errorObj?.title || errorObj?.message || null;
+    await execute(
+      `UPDATE campaign_recipients 
+       SET status = ?, 
+           delivered_at = CASE WHEN (? = 'delivered' OR ? = 'read') THEN COALESCE(delivered_at, ?) ELSE delivered_at END,
+           read_at = CASE WHEN ? = 'read' THEN COALESCE(read_at, ?) ELSE read_at END,
+           error_message = COALESCE(?, error_message),
+           updated_at = ?
+       WHERE tenant_id = ? AND meta_message_id = ?`,
+      [newStatus, newStatus, newStatus, now, newStatus, now, errorStr, now, tenantId, metaMessageId]
+    );
+
+    // 3. Recalculate parent campaign delivery/read metrics if matched
+    const recipient = await queryOne<any>(
+      'SELECT campaign_id FROM campaign_recipients WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
+      [tenantId, metaMessageId]
+    );
+
+    if (recipient?.campaign_id) {
+      await execute(
+        `UPDATE campaigns c
+         SET delivered_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND (status = 'delivered' OR status = 'read')),
+             read_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND status = 'read'),
+             failed_count = (SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = c.id AND status = 'failed'),
+             updated_at = ?
+         WHERE id = ?`,
+        [now, recipient.campaign_id]
+      );
+    }
+  }
+}

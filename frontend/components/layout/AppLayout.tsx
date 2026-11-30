@@ -25,9 +25,9 @@ export default function AppLayout({ children, title, subtitle, actions }: AppLay
 
   if (isLoading || !user) {
     return (
-      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center text-white">
-        <div className="h-10 w-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
-        <p className="mt-4 text-sm font-medium text-slate-400">Loading Interakt Workspace...</p>
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-400">
+        <div className="h-7 w-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+        <p className="mt-3 text-xs font-medium text-slate-400">Loading workspace...</p>
       </div>
     );
   }

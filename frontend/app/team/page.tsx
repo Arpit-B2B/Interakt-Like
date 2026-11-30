@@ -12,7 +12,8 @@ export default function TeamPage() {
   const fetchTeam = async () => {
     try {
       const res = await api.get('/team');
-      setMembers(res || []);
+      const users = res.users || res || [];
+      setMembers(Array.isArray(users) ? users : []);
     } catch (err) {
       console.error('Failed to load team:', err);
     }

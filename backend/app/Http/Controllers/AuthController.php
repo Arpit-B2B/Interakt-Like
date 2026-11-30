@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -40,6 +41,16 @@ class AuthController extends Controller
             return response()->json(['message' => 'Your account is deactivated.'], 403);
         }
 
+        // In-house deployment: ensure user is bound to the in-house organization
+        if (!$user->tenant_id) {
+            $defaultTenant = Tenant::first();
+            if ($defaultTenant) {
+                $user->tenant_id = $defaultTenant->id;
+                $user->save();
+                $user->load('tenant');
+            }
+        }
+
         if ($user->tenant && $user->tenant->status === 'suspended') {
             return response()->json(['message' => 'Your company workspace has been suspended. Please contact support.'], 403);
         }
@@ -56,9 +67,18 @@ class AuthController extends Controller
                 'email' => $user->email,
                 'role' => $user->role,
                 'status' => $user->status,
+                'avatar' => $user->avatar,
+                'phone' => $user->phone,
+                'permissions' => $user->permissions ?? [],
                 'tenant_id' => $user->tenant_id,
                 'tenant_name' => $user->tenant?->name,
             ],
+            'tenant' => $user->tenant ? [
+                'id' => $user->tenant->id,
+                'name' => $user->tenant->name,
+                'slug' => $user->tenant->slug,
+                'settings' => $user->tenant->settings ?? [],
+            ] : null,
         ]);
     }
 
@@ -87,6 +107,13 @@ class AuthController extends Controller
                 'slug' => $slug,
                 'industry' => $validated['industry'] ?? 'General',
                 'status' => 'active',
+                'settings' => [
+                    'logo_url' => null,
+                    'currency' => 'INR',
+                    'timezone' => 'Asia/Kolkata',
+                    'support_email' => $validated['email'],
+                    'support_phone' => null,
+                ],
                 'trial_ends_at' => Carbon::now()->addDays(14),
             ]);
 
@@ -121,11 +148,12 @@ class AuthController extends Controller
                 ['slug' => 'starter'],
                 [
                     'name' => 'Starter Plan',
-                    'price' => 0,
+                    'price' => 2499,
+                    'price_yearly' => 23990,
                     'billing_cycle' => 'monthly',
                     'max_users' => 5,
-                    'max_contacts' => 1000,
-                    'max_messages' => 5000,
+                    'max_contacts' => 2500,
+                    'max_messages' => 10000,
                     'has_campaigns' => true,
                     'has_ai' => false,
                     'has_reports' => true,
@@ -136,6 +164,7 @@ class AuthController extends Controller
                 'tenant_id' => $tenant->id,
                 'plan_id' => $starterPlan->id,
                 'status' => 'trialing',
+                'billing_cycle' => 'monthly',
                 'starts_at' => Carbon::now(),
                 'trial_ends_at' => Carbon::now()->addDays(14),
             ]);
@@ -148,6 +177,16 @@ class AuthController extends Controller
                 'password' => $validated['password'],
                 'role' => 'tenant_admin',
                 'status' => 'active',
+                'permissions' => [
+                    'view_all_chats',
+                    'manage_contacts',
+                    'delete_contacts',
+                    'manage_deals',
+                    'manage_team',
+                    'manage_settings',
+                    'send_templates',
+                    'view_reports',
+                ],
             ]);
 
             $token = $user->createToken('auth_token')->plainTextToken;
@@ -160,8 +199,15 @@ class AuthController extends Controller
                     'name' => $user->name,
                     'email' => $user->email,
                     'role' => $user->role,
+                    'permissions' => $user->permissions,
                     'tenant_id' => $tenant->id,
                     'tenant_name' => $tenant->name,
+                ],
+                'tenant' => [
+                    'id' => $tenant->id,
+                    'name' => $tenant->name,
+                    'slug' => $tenant->slug,
+                    'settings' => $tenant->settings,
                 ],
             ], 201);
         });
@@ -174,6 +220,16 @@ class AuthController extends Controller
     {
         $user = $request->user()->load(['tenant.subscription.plan']);
 
+        // In-house deployment: ensure user is bound to primary organization
+        if (!$user->tenant) {
+            $defaultTenant = Tenant::first();
+            if ($defaultTenant) {
+                $user->tenant_id = $defaultTenant->id;
+                $user->save();
+                $user->load(['tenant.subscription.plan']);
+            }
+        }
+
         return response()->json([
             'user' => [
                 'id' => $user->id,
@@ -183,6 +239,7 @@ class AuthController extends Controller
                 'status' => $user->status,
                 'avatar' => $user->avatar,
                 'phone' => $user->phone,
+                'permissions' => $user->permissions ?? [],
                 'tenant_id' => $user->tenant_id,
             ],
             'tenant' => $user->tenant ? [
@@ -191,9 +248,58 @@ class AuthController extends Controller
                 'slug' => $user->tenant->slug,
                 'industry' => $user->tenant->industry,
                 'status' => $user->tenant->status,
+                'settings' => $user->tenant->settings ?? [],
                 'trial_ends_at' => $user->tenant->trial_ends_at,
-                'plan' => $user->tenant->subscription?->plan?->name ?? 'Free Tier',
+                'plan' => $user->tenant->subscription?->plan?->name ?? 'Starter Plan',
+                'billing_cycle' => $user->tenant->subscription?->billing_cycle ?? 'monthly',
             ] : null,
+        ]);
+    }
+
+    /**
+     * Update user profile (name, email, phone, avatar, password).
+     */
+    public function updateProfile(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'phone' => 'nullable|string|max:30',
+            'avatar' => 'nullable|string|max:2048',
+            'current_password' => 'nullable|required_with:password|string',
+            'password' => 'nullable|string|min:8|confirmed',
+        ]);
+
+        if (!empty($validated['password'])) {
+            if (!Hash::check($validated['current_password'], $user->password)) {
+                throw ValidationException::withMessages([
+                    'current_password' => ['The current password entered is incorrect.'],
+                ]);
+            }
+            $user->password = $validated['password'];
+        }
+
+        $user->name = $validated['name'];
+        $user->email = $validated['email'];
+        $user->phone = $validated['phone'] ?? $user->phone;
+        $user->avatar = $validated['avatar'] ?? $user->avatar;
+        $user->save();
+
+        return response()->json([
+            'message' => 'Profile updated successfully',
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'role' => $user->role,
+                'status' => $user->status,
+                'avatar' => $user->avatar,
+                'phone' => $user->phone,
+                'permissions' => $user->permissions ?? [],
+                'tenant_id' => $user->tenant_id,
+            ],
         ]);
     }
 

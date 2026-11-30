@@ -1,0 +1,84 @@
+import { NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/server/auth';
+import { queryOne, execute, toIsoString } from '@/lib/server/db';
+
+export async function POST(request: Request) {
+  try {
+    const authOrResponse = await requireAuth(request);
+    if (authOrResponse instanceof NextResponse) {
+      return authOrResponse;
+    }
+
+    const { user } = authOrResponse;
+    const body = await request.json();
+    const { phone_number_id, whatsapp_business_account_id, display_phone_number, access_token, webhook_verify_token } = body;
+    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+    const existing = await queryOne<any>(
+      'SELECT id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? LIMIT 1',
+      [user.tenant_id]
+    );
+
+    const tokenToSave = access_token && access_token !== 'sample_token'
+      ? access_token
+      : (existing?.encrypted_access_token || access_token);
+
+    if (!phone_number_id || !whatsapp_business_account_id || !display_phone_number || !tokenToSave) {
+      return NextResponse.json(
+        { errors: { phone_number_id: ['Phone number ID, WABA ID, display number, and access token are required.'] } },
+        { status: 422 }
+      );
+    }
+
+    let accountId: number;
+
+    if (existing) {
+      await execute(
+        `UPDATE whatsapp_accounts 
+         SET phone_number_id = ?, whatsapp_business_account_id = ?, display_phone_number = ?, encrypted_access_token = ?, webhook_verify_token = ?, status = 'connected', connected_at = ?, updated_at = ?
+         WHERE id = ?`,
+        [
+          phone_number_id,
+          whatsapp_business_account_id,
+          display_phone_number,
+          tokenToSave,
+          webhook_verify_token || 'waba_webhook_secret_token',
+          nowStr,
+          nowStr,
+          existing.id,
+        ]
+      );
+      accountId = existing.id;
+    } else {
+      const res = await execute(
+        `INSERT INTO whatsapp_accounts (tenant_id, phone_number_id, whatsapp_business_account_id, display_phone_number, encrypted_access_token, webhook_verify_token, status, connected_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'connected', ?, ?, ?)`,
+        [
+          user.tenant_id,
+          phone_number_id,
+          whatsapp_business_account_id,
+          display_phone_number,
+          access_token,
+          webhook_verify_token || 'waba_webhook_secret_token',
+          nowStr,
+          nowStr,
+          nowStr,
+        ]
+      );
+      accountId = res.insertId;
+    }
+
+    const account = await queryOne<any>('SELECT * FROM whatsapp_accounts WHERE id = ?', [accountId]);
+
+    return NextResponse.json({
+      message: 'WhatsApp Cloud API account connected successfully',
+      data: {
+        ...account,
+        connected_at: toIsoString(account.connected_at),
+      },
+    });
+  } catch (error: any) {
+    console.error('WhatsApp connect error:', error);
+    return NextResponse.json({ message: error.message || 'Server error' }, { status: 500 });
+  }
+}

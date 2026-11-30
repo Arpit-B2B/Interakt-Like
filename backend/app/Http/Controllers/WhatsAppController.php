@@ -55,7 +55,7 @@ class WhatsAppController extends Controller
                 'whatsapp_business_account_id' => $validated['whatsapp_business_account_id'],
                 'display_phone_number' => $validated['display_phone_number'],
                 'encrypted_access_token' => $validated['access_token'], // In production encrypt
-                'webhook_verify_token' => $validated['webhook_verify_token'] ?? 'inerakt_webhook_secret_token',
+                'webhook_verify_token' => $validated['webhook_verify_token'] ?? 'waba_webhook_secret_token',
                 'status' => 'connected',
                 'connected_at' => Carbon::now(),
             ]

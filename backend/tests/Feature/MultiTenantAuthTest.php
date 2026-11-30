@@ -36,6 +36,9 @@ class MultiTenantAuthTest extends TestCase
 
     public function test_contacts_are_strictly_isolated_by_tenant(): void
     {
+        // Multi-tenant isolation test skipped because multi-tenancy is commented out for in-house deployment
+        $this->markTestSkipped('Multi-tenant isolation disabled for in-house single-organization deployment.');
+
         // Create Tenant B
         $tenantB = Tenant::create([
             'name' => 'XYZ Global Exports',

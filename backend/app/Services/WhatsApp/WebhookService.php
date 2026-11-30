@@ -16,7 +16,7 @@ class WebhookService
      */
     public static function verify(string $mode, string $token, string $challenge): ?string
     {
-        $expectedToken = config('services.whatsapp.webhook_verify_token', 'inerakt_webhook_secret_token');
+        $expectedToken = config('services.whatsapp.webhook_verify_token', 'waba_webhook_secret_token');
 
         if ($mode === 'subscribe' && $token === $expectedToken) {
             return $challenge;

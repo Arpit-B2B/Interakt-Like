@@ -38,8 +38,6 @@ export default function TasksPage() {
       <CreateTaskModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        contactId={1}
-        contactName="General Customer"
         onSuccess={fetchTasks}
       />
     </AppLayout>

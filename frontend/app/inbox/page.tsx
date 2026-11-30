@@ -17,26 +17,33 @@ export default function InboxPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [filter, setFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [chatScope, setChatScope] = useState<'personal' | 'team'>('personal');
+  const [selectedSubordinate, setSelectedSubordinate] = useState<number | null>(null);
+  const [stats, setStats] = useState<{ personal_count?: number; team_count?: number }>({});
 
-  // Modals
+  // Modals & Panels (Customer 360 closed by default to give maximum chat space)
   const [isDealModalOpen, setIsDealModalOpen] = useState(false);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  const [showCustomerPanel, setShowCustomerPanel] = useState(false);
 
   const fetchConversations = async () => {
     try {
       let endpoint = '/conversations?';
+      if (chatScope) endpoint += `chat_scope=${chatScope}&`;
+      if (chatScope === 'team' && selectedSubordinate) {
+        endpoint += `subordinate_id=${selectedSubordinate}&`;
+      }
       if (filter === 'unread') endpoint += 'unread=1&';
       if (filter === 'mine') endpoint += 'assigned_to_me=1&';
       if (filter === 'open') endpoint += 'status=open&';
+      if (filter === 'unassigned') endpoint += 'unassigned=1&';
       if (searchTerm) endpoint += `search=${encodeURIComponent(searchTerm)}&`;
 
       const res = await api.get(endpoint);
       const list = res.data || [];
       setConversations(list);
-
-      // Select first if none selected
-      if (!selectedConv && list.length > 0) {
-        handleSelectConversation(list[0]);
+      if (res.stats) {
+        setStats(res.stats);
       }
     } catch (err) {
       console.error('Failed to load conversations:', err);
@@ -58,16 +65,65 @@ export default function InboxPage() {
   };
 
   useEffect(() => {
-    fetchConversations();
-  }, [filter, searchTerm]);
+    const timer = setTimeout(() => {
+      fetchConversations();
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [filter, searchTerm, chatScope, selectedSubordinate]);
 
-  const handleSendMessage = async (text: string, type: string) => {
+  // Periodic polling for conversations list (detect new incoming chats & update unread badges)
+  useEffect(() => {
+    const listInterval = setInterval(() => {
+      fetchConversations();
+    }, 5000);
+    return () => clearInterval(listInterval);
+  }, [filter, searchTerm, chatScope, selectedSubordinate]);
+
+  // Real-time polling for active chat stream (new messages, WhatsApp delivery ticks)
+  useEffect(() => {
+    if (!selectedConv?.id) return;
+    const interval = setInterval(async () => {
+      try {
+        const [msgRes, convRes] = await Promise.all([
+          api.get(`/conversations/${selectedConv.id}/messages`),
+          api.get(`/conversations/${selectedConv.id}`),
+        ]);
+        if (msgRes && Array.isArray(msgRes)) {
+          setMessages(msgRes);
+        }
+        if (convRes?.data) {
+          setSelectedConv((prev) => (prev ? { ...prev, ...convRes.data } : prev));
+        }
+      } catch (err) {
+        // silent poll
+      }
+    }, 3500);
+    return () => clearInterval(interval);
+  }, [selectedConv?.id]);
+
+  const handleSendMessage = async (text: string, type: string, file?: File | null, metadata?: any) => {
     if (!selectedConv) return;
-    const res = await api.post(`/conversations/${selectedConv.id}/messages`, {
-      message: text,
-      message_type: type,
-    });
-    setMessages((prev) => [...prev, res.data]);
+    let res;
+    if (file) {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (text) formData.append('message', text);
+      formData.append('message_type', type || 'document');
+      if (metadata) formData.append('metadata', JSON.stringify(metadata));
+      res = await api.postFormData(`/conversations/${selectedConv.id}/messages`, formData);
+    } else {
+      res = await api.post(`/conversations/${selectedConv.id}/messages`, {
+        message: text,
+        message_type: type,
+        metadata,
+      });
+    }
+    if (res?.data) {
+      setMessages((prev) => [...prev, res.data]);
+    }
+    if (res?.conversation) {
+      setSelectedConv((prev) => (prev ? { ...prev, ...res.conversation } : res.conversation));
+    }
     fetchConversations();
   };
 
@@ -106,6 +162,11 @@ export default function InboxPage() {
           setFilter={setFilter}
           searchTerm={searchTerm}
           setSearchTerm={setSearchTerm}
+          chatScope={chatScope}
+          setChatScope={setChatScope}
+          selectedSubordinate={selectedSubordinate}
+          setSelectedSubordinate={setSelectedSubordinate}
+          stats={stats}
         />
 
         {/* Center Pane: Chat Stream & WhatsApp 24h Window intelligence */}
@@ -117,16 +178,25 @@ export default function InboxPage() {
           onStatusChange={handleStatusChange}
           onOpenDealModal={() => setIsDealModalOpen(true)}
           onOpenTaskModal={() => setIsTaskModalOpen(true)}
+          showCustomerPanel={showCustomerPanel}
+          onToggleCustomerPanel={() => setShowCustomerPanel(!showCustomerPanel)}
+          onRefreshConversation={() => {
+            if (selectedConv) handleSelectConversation(selectedConv);
+            fetchConversations();
+          }}
         />
 
-        {/* Right Pane: Customer 360 CRM Panel */}
-        <Customer360Panel
-          conversation={selectedConv}
-          customerData={customerData}
-          onOpenDealModal={() => setIsDealModalOpen(true)}
-          onOpenTaskModal={() => setIsTaskModalOpen(true)}
-          onCompleteTask={handleCompleteTask}
-        />
+        {/* Right Pane: Customer 360 CRM Panel (Compact & Toggleable) */}
+        {showCustomerPanel && (
+          <Customer360Panel
+            conversation={selectedConv}
+            customerData={customerData}
+            onClose={() => setShowCustomerPanel(false)}
+            onOpenDealModal={() => setIsDealModalOpen(true)}
+            onOpenTaskModal={() => setIsTaskModalOpen(true)}
+            onCompleteTask={handleCompleteTask}
+          />
+        )}
       </div>
 
       {/* Direct CRM Action Modals */}

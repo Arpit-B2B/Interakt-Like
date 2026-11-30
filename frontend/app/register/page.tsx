@@ -56,15 +56,20 @@ export default function RegisterPage() {
           W
         </div>
         <h2 className="mt-4 text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-          Create New Workspace
+          In-House Workspace Setup
         </h2>
         <p className="mt-1 text-xs text-slate-400">
-          14-Day Free Trial • Instant Tenant Provisioning
+          In-House Deployment • Organization Management
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10 px-4">
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl space-y-5">
+          {/* Multi-tenant notice */}
+          <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-xl text-xs text-blue-300">
+            <strong>In-House Deployment:</strong> Multi-tenant tenant provisioning is commented out. New team members can be added directly via the Team Directory by administrators.
+          </div>
+
           {error && (
             <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-400">
               {error}

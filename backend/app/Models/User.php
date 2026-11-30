@@ -21,10 +21,12 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'tenant_id',
+        'team_id',
         'name',
         'email',
         'password',
         'role',
+        'permissions',
         'status',
         'phone',
         'avatar',
@@ -50,6 +52,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'permissions' => 'array',
         ];
     }
 
@@ -63,6 +66,11 @@ class User extends Authenticatable
         return $this->hasMany(Conversation::class, 'assigned_user_id');
     }
 
+    public function sharedConversations()
+    {
+        return $this->belongsToMany(Conversation::class, 'conversation_user');
+    }
+
     public function deals(): HasMany
     {
         return $this->hasMany(Deal::class, 'user_id');
@@ -71,6 +79,34 @@ class User extends Authenticatable
     public function tasks(): HasMany
     {
         return $this->hasMany(Task::class, 'assigned_user_id');
+    }
+
+    public function team(): BelongsTo
+    {
+        return $this->belongsTo(Team::class);
+    }
+
+    public function ledTeams(): HasMany
+    {
+        return $this->hasMany(Team::class, 'leader_id');
+    }
+
+    public function isTeamLeader(): bool
+    {
+        return $this->ledTeams()->exists() || $this->isManager();
+    }
+
+    /**
+     * Get IDs of all subordinates belonging to teams led by this user.
+     */
+    public function getSubordinateUserIds(): array
+    {
+        $teamIds = $this->ledTeams()->pluck('id');
+        if ($teamIds->isEmpty()) {
+            return [];
+        }
+
+        return self::whereIn('team_id', $teamIds)->pluck('id')->toArray();
     }
 
     public function isSuperAdmin(): bool
@@ -91,5 +127,19 @@ class User extends Authenticatable
     public function isAgent(): bool
     {
         return $this->role === 'agent';
+    }
+
+    public function hasPermission(string $permission): bool
+    {
+        if ($this->isSuperAdmin() || $this->isTenantAdmin()) {
+            return true;
+        }
+
+        // Managers have view_all_chats and view_reports by default
+        if ($this->isManager() && in_array($permission, ['view_all_chats', 'view_reports', 'manage_contacts', 'manage_deals', 'send_templates'])) {
+            return true;
+        }
+
+        return (bool) ($this->permissions[$permission] ?? false);
     }
 }
