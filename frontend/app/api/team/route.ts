@@ -1,5 +1,12 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, hashPassword, ensureSystemAdminAvailable } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  hashPassword,
+  ensureSystemAdminAvailable,
+  isDepartmentScopedUser,
+} from '@/lib/server/auth';
+import { ensureDefaultDepartments, resolveUserDepartmentId } from '@/lib/server/departments';
 import { query, queryOne, execute, withTransaction, parseJson, toIsoString } from '@/lib/server/db';
 import { SYSTEM_PERMISSIONS } from '@/lib/server/permissions';
 
@@ -13,6 +20,9 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
+    await ensureDefaultDepartments(user.tenant_id);
+    const scopedUser = isDepartmentScopedUser(user);
+    const deptTeamId = scopedUser ? await resolveUserDepartmentId(user) : null;
 
     const users = await query<any>(
       `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, u.phone, u.avatar, u.created_at,
@@ -23,8 +33,9 @@ export async function GET(request: Request) {
        LEFT JOIN user_roles ur ON u.id = ur.user_id
        LEFT JOIN roles r ON (ur.role_id = r.id OR u.role_id = r.id)
        WHERE u.tenant_id = ?
+         ${scopedUser ? (deptTeamId ? 'AND u.team_id = ?' : 'AND u.id = ?') : ''}
        GROUP BY u.id`,
-      [user.tenant_id]
+      scopedUser ? [user.tenant_id, deptTeamId || user.id] : [user.tenant_id]
     );
 
     const userIds = users.map((u) => u.id);
@@ -49,8 +60,8 @@ export async function GET(request: Request) {
       `SELECT t.*, u.id as leader_id, u.name as leader_name, u.email as leader_email, u.avatar as leader_avatar
        FROM teams t
        LEFT JOIN users u ON t.leader_id = u.id
-       WHERE t.tenant_id = ?`,
-      [user.tenant_id]
+       WHERE t.tenant_id = ? ${scopedUser ? (deptTeamId ? 'AND t.id = ?' : 'AND 1=0') : ''}`,
+      scopedUser && deptTeamId ? [user.tenant_id, deptTeamId] : [user.tenant_id]
     );
 
     const teamIds = teams.map((t) => t.id);
@@ -167,14 +178,16 @@ export async function GET(request: Request) {
     return NextResponse.json({
       users: formattedUsers,
       teams: formattedTeams,
-      roles: formattedRoles,
-      available_permissions: dbPerms.map((p) => ({
-        key: p.name,
-        name: p.name,
-        display_name: p.display_name,
-        category: p.category,
-        description: p.description,
-      })),
+      roles: scopedUser ? [] : formattedRoles,
+      available_permissions: scopedUser
+        ? []
+        : dbPerms.map((p) => ({
+            key: p.name,
+            name: p.name,
+            display_name: p.display_name,
+            category: p.category,
+            description: p.description,
+          })),
     });
   } catch (error: any) {
     console.error('Team index error:', error);
@@ -191,7 +204,10 @@ export async function POST(request: Request) {
 
     const { user } = authOrResponse;
 
-    if (!hasPermission(user, 'manage_team') && !hasPermission(user, 'manage_roles')) {
+    if (
+      isDepartmentScopedUser(user) ||
+      (!hasPermission(user, 'manage_team') && !hasPermission(user, 'manage_roles'))
+    ) {
       return NextResponse.json(
         { message: 'Unauthorized: You do not have permission to add team members.' },
         { status: 403 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, buildContactVisibilityCondition } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -15,15 +15,18 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const search = searchParams.get('search');
 
+    const visibility = buildContactVisibilityCondition(user, 'c');
+
     let sql = `
       SELECT cg.id, cg.tenant_id, cg.name, cg.description, cg.color,
              cg.created_at, cg.updated_at,
-             COUNT(cgm.id) as member_count
+             COUNT(DISTINCT CASE WHEN c.id IS NOT NULL THEN c.id END) as member_count
       FROM contact_groups cg
       LEFT JOIN contact_group_members cgm ON cg.id = cgm.group_id
+      LEFT JOIN contacts c ON cgm.contact_id = c.id AND c.tenant_id = ? AND ${visibility.sql}
       WHERE cg.tenant_id = ?
     `;
-    const params: any[] = [user.tenant_id];
+    const params: any[] = [user.tenant_id, ...visibility.params, user.tenant_id];
 
     if (search) {
       sql += ' AND (cg.name LIKE ? OR cg.description LIKE ?)';
@@ -34,16 +37,16 @@ export async function GET(request: NextRequest) {
 
     const groups = await query<any>(sql, params);
 
-    // Fetch sample preview members for each group
+    // Fetch sample preview members for each group (scoped to visible contacts)
     const groupsWithPreviews = await Promise.all(
       groups.map(async (grp) => {
         const sampleMembers = await query<any>(
           `SELECT c.id, c.name, c.phone, c.company
            FROM contact_group_members cgm
            JOIN contacts c ON cgm.contact_id = c.id
-           WHERE cgm.group_id = ? AND c.tenant_id = ?
+           WHERE cgm.group_id = ? AND c.tenant_id = ? AND ${visibility.sql}
            LIMIT 4`,
-          [grp.id, user.tenant_id]
+          [grp.id, user.tenant_id, ...visibility.params]
         );
 
         return {
@@ -113,12 +116,13 @@ export async function POST(request: NextRequest) {
 
     const groupId = res.insertId;
 
-    // Attach initial contact IDs if provided
+    // Attach initial contact IDs if provided (only contacts visible to the user)
     let addedCount = 0;
     if (Array.isArray(contact_ids) && contact_ids.length > 0) {
+      const visibility = buildContactVisibilityCondition(user, 'c');
       const validContacts = await query<{ id: number }>(
-        `SELECT id FROM contacts WHERE tenant_id = ? AND id IN (${contact_ids.map(() => '?').join(',')})`,
-        [user.tenant_id, ...contact_ids]
+        `SELECT c.id FROM contacts c WHERE c.tenant_id = ? AND c.id IN (${contact_ids.map(() => '?').join(',')}) AND ${visibility.sql}`,
+        [user.tenant_id, ...contact_ids, ...visibility.params]
       );
 
       for (const c of validContacts) {

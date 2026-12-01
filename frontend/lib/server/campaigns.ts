@@ -1,9 +1,66 @@
 import { query, queryOne, execute, parseJson } from './db';
 import { sendMetaWhatsAppMessage, uploadMediaToMeta, resolvePublicMediaUrl } from './whatsapp';
+import { AuthenticatedUser, buildContactVisibilityCondition } from './auth';
+
+export interface CampaignRecipientRow {
+  id: number;
+  name: string;
+  phone: string;
+  company?: string | null;
+  email?: string | null;
+  opt_in_status?: string;
+}
+
+export async function resolveCampaignAudience(
+  tenantId: number,
+  targetType: string,
+  targetIds: number[],
+  options: { includeOptedOut?: boolean; user?: Pick<AuthenticatedUser, 'id' | 'role' | 'team'> } = {}
+): Promise<CampaignRecipientRow[]> {
+  const cleanType = ['all', 'groups', 'tags', 'contacts'].includes(targetType)
+    ? targetType
+    : 'all';
+  const ids = Array.isArray(targetIds) ? targetIds.map(Number).filter(Boolean) : [];
+
+  if (cleanType !== 'all' && ids.length === 0) {
+    return [];
+  }
+
+  let sql =
+    "SELECT DISTINCT c.id, c.name, c.phone, c.company, c.email, COALESCE(c.opt_in_status, 'opted_in') as opt_in_status FROM contacts c WHERE c.tenant_id = ?";
+  const params: any[] = [tenantId];
+
+  if (options.user) {
+    const vis = buildContactVisibilityCondition(options.user, 'c');
+    if (vis.sql !== '1=1') {
+      sql += ` AND ${vis.sql}`;
+      params.push(...vis.params);
+    }
+  }
+
+  if (!options.includeOptedOut) {
+    sql += " AND COALESCE(c.opt_in_status, 'opted_in') != 'opted_out'";
+  }
+
+  if (cleanType === 'groups') {
+    sql += ` AND EXISTS (SELECT 1 FROM contact_group_members cgm WHERE cgm.contact_id = c.id AND cgm.group_id IN (${ids.map(() => '?').join(',')}))`;
+    params.push(...ids);
+  } else if (cleanType === 'tags') {
+    sql += ` AND EXISTS (SELECT 1 FROM contact_tags ct WHERE ct.contact_id = c.id AND ct.tag_id IN (${ids.map(() => '?').join(',')}))`;
+    params.push(...ids);
+  } else if (cleanType === 'contacts') {
+    sql += ` AND c.id IN (${ids.map(() => '?').join(',')})`;
+    params.push(...ids);
+  }
+
+  sql += ' ORDER BY c.name ASC';
+
+  return query<CampaignRecipientRow>(sql, params);
+}
 
 export async function executeCampaignDispatch(
   campaignId: number,
-  user: any,
+  user: { id?: number | null; tenant_id: number },
   template: any,
   templateParams: Record<string, any>,
   recipients: Array<{ id: number; name: string; phone: string }>
@@ -223,7 +280,7 @@ export async function executeCampaignDispatch(
           [
             user.tenant_id,
             conv.id,
-            user.id,
+            user.id ?? null,
             renderedText,
             metaMsgId,
             JSON.stringify(messageMeta),
@@ -296,12 +353,162 @@ export async function executeCampaignDispatch(
     `UPDATE campaigns
      SET status = 'completed',
          completed_at = ?,
+         total_recipients = ?,
          sent_count = ?,
          delivered_count = ?,
          read_count = ?,
          failed_count = ?,
          updated_at = ?
      WHERE id = ?`,
-    [endStr, sentCount, deliveredCount, readCount, failedCount, endStr, campaignId]
+    [endStr, recipients.length, sentCount, deliveredCount, readCount, failedCount, endStr, campaignId]
   );
+}
+
+/**
+ * Find and dispatch all due scheduled campaigns atomically so multiple workers never double-send.
+ */
+export async function processDueScheduledCampaigns(): Promise<{
+  processed_count: number;
+  claimed_ids: number[];
+  errors: string[];
+}> {
+  const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const claimedIds: number[] = [];
+  const errors: string[] = [];
+
+  const dueCampaigns = await query<any>(
+    `SELECT * FROM campaigns
+     WHERE status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= ?
+     ORDER BY scheduled_at ASC
+     LIMIT 10`,
+    [nowStr]
+  );
+
+  for (const camp of dueCampaigns) {
+    try {
+      const claimRes = await execute(
+        `UPDATE campaigns
+         SET status = 'processing',
+             started_at = COALESCE(started_at, ?),
+             updated_at = ?
+         WHERE id = ? AND status = 'scheduled' AND scheduled_at <= ?`,
+        [nowStr, nowStr, camp.id, nowStr]
+      );
+
+      if (claimRes.affectedRows === 0) {
+        continue; // already claimed or updated elsewhere
+      }
+
+      claimedIds.push(camp.id);
+
+      const template = await queryOne<any>(
+        'SELECT * FROM templates WHERE id = ? AND tenant_id = ? LIMIT 1',
+        [camp.template_id, camp.tenant_id]
+      );
+
+      if (!template) {
+        await execute(
+          "UPDATE campaigns SET status = 'cancelled', updated_at = ? WHERE id = ?",
+          [new Date().toISOString().slice(0, 19).replace('T', ' '), camp.id]
+        );
+        errors.push(`Campaign #${camp.id} cancelled: template #${camp.template_id} not found.`);
+        continue;
+      }
+
+      let creatorScopeUser: Pick<AuthenticatedUser, 'id' | 'role' | 'team'> | undefined;
+      if (camp.created_by) {
+        const cRow = await queryOne<any>(
+          `SELECT u.id, COALESCE(r.name, u.role) as role, tm.id as tm_id, tm.name as tm_name
+           FROM users u
+           LEFT JOIN user_roles ur ON u.id = ur.user_id
+           LEFT JOIN roles r ON ur.role_id = r.id
+           LEFT JOIN teams tm ON u.team_id = tm.id
+           WHERE u.id = ? LIMIT 1`,
+          [camp.created_by]
+        );
+        if (cRow) {
+          creatorScopeUser = {
+            id: cRow.id,
+            role: cRow.role,
+            team: cRow.tm_id ? { id: cRow.tm_id, name: cRow.tm_name } : null,
+          };
+        }
+      }
+
+      const targetIds: number[] = parseJson(camp.target_ids, []);
+      const templateParams = parseJson(camp.template_params, {});
+      const recipients = await resolveCampaignAudience(
+        camp.tenant_id,
+        camp.target_type || 'all',
+        targetIds,
+        { user: creatorScopeUser }
+      );
+
+      const fallbackSender = await queryOne<any>(
+        "SELECT id FROM users WHERE tenant_id = ? AND status = 'active' ORDER BY id ASC LIMIT 1",
+        [camp.tenant_id]
+      );
+
+      await executeCampaignDispatch(
+        camp.id,
+        { tenant_id: camp.tenant_id, id: camp.created_by ?? fallbackSender?.id ?? null },
+        template,
+        templateParams,
+        recipients
+      );
+    } catch (err: any) {
+      console.error(`Scheduled campaign #${camp.id} execution failed:`, err);
+      errors.push(`Campaign #${camp.id}: ${err.message || 'Unknown error'}`);
+      await execute(
+        "UPDATE campaigns SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'processing'",
+        [new Date().toISOString().slice(0, 19).replace('T', ' '), camp.id]
+      ).catch(() => {});
+    }
+  }
+
+  return {
+    processed_count: claimedIds.length,
+    claimed_ids: claimedIds,
+    errors,
+  };
+}
+
+/**
+ * Start a single singleton polling loop for scheduled campaigns in Node.js server runtime.
+ */
+export function startCampaignScheduler(intervalMs = 15000): void {
+  const g = globalThis as any;
+  if (g.__ineraktCampaignSchedulerStarted) {
+    return;
+  }
+  g.__ineraktCampaignSchedulerStarted = true;
+
+  const tick = async () => {
+    if (g.__ineraktCampaignSchedulerRunning) return;
+    g.__ineraktCampaignSchedulerRunning = true;
+    try {
+      const res = await processDueScheduledCampaigns();
+      if (res.processed_count > 0) {
+        console.log(
+          `[CampaignScheduler] Dispatched ${res.processed_count} scheduled campaign(s):`,
+          res.claimed_ids
+        );
+      }
+    } catch (err) {
+      console.error('[CampaignScheduler] Tick error:', err);
+    } finally {
+      g.__ineraktCampaignSchedulerRunning = false;
+    }
+  };
+
+  const initialTimer = setTimeout(tick, 3000);
+  if (typeof (initialTimer as any).unref === 'function') {
+    (initialTimer as any).unref();
+  }
+
+  const intervalTimer = setInterval(tick, intervalMs);
+  if (typeof (intervalTimer as any).unref === 'function') {
+    (intervalTimer as any).unref();
+  }
+  g.__ineraktCampaignSchedulerTimer = intervalTimer;
 }

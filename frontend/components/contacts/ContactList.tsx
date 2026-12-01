@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Contact } from '@/lib/types';
+import { Contact, User } from '@/lib/types';
 import {
   Search,
   Plus,
@@ -16,6 +16,8 @@ import {
   LayoutGrid,
   ShieldCheck,
   ShieldOff,
+  UserCheck,
+  Info,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -27,6 +29,9 @@ interface Props {
   setSearchTerm: (s: string) => void;
   optInFilter?: 'all' | 'opted_in' | 'opted_out' | 'pending';
   setOptInFilter?: (v: 'all' | 'opted_in' | 'opted_out' | 'pending') => void;
+  isScoped?: boolean;
+  assignableUsers?: User[];
+  onAllotContact?: (contactId: number, ownerId: number | null) => Promise<void>;
 }
 
 export default function ContactList({
@@ -37,8 +42,22 @@ export default function ContactList({
   setSearchTerm,
   optInFilter = 'all',
   setOptInFilter,
+  isScoped = false,
+  assignableUsers = [],
+  onAllotContact,
 }: Props) {
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [allottingId, setAllottingId] = useState<number | null>(null);
+
+  const handleAllotChange = async (contactId: number, val: string) => {
+    if (!onAllotContact) return;
+    setAllottingId(contactId);
+    try {
+      await onAllotContact(contactId, val ? Number(val) : null);
+    } finally {
+      setAllottingId(null);
+    }
+  };
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
@@ -127,6 +146,16 @@ export default function ContactList({
         </div>
       </div>
 
+      {/* Scoped Access Info Banner for Sales / Purchase */}
+      {isScoped && (
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center gap-2 text-[11px] text-slate-600">
+          <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <span>
+            Showing only contacts you created/added or that have been allotted to you.
+          </span>
+        </div>
+      )}
+
       {/* Content Area */}
       {contacts.length === 0 ? (
         <div className="text-center py-12 text-slate-400 text-xs">
@@ -143,6 +172,7 @@ export default function ContactList({
                 <th className="py-3 px-4">Phone / Email</th>
                 <th className="py-3 px-4">Lead Score</th>
                 <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Allotted To</th>
                 <th className="py-3 px-4">Groups & Tags</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -198,6 +228,30 @@ export default function ContactList({
                         </span>
                       )}
                     </div>
+                  </td>
+                  <td className="py-3 px-4">
+                    {!isScoped && assignableUsers.length > 0 && onAllotContact ? (
+                      <select
+                        value={contact.owner_id ? String(contact.owner_id) : ''}
+                        disabled={allottingId === contact.id}
+                        onChange={(e) => handleAllotChange(contact.id, e.target.value)}
+                        className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[165px]"
+                      >
+                        <option value="">Unassigned</option>
+                        {assignableUsers.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600">
+                        <UserCheck className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span className="truncate max-w-[140px]">
+                          {contact.owner?.name || contact.creator?.name || 'Allotted to You'}
+                        </span>
+                      </span>
+                    )}
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex flex-wrap gap-1">
@@ -281,6 +335,12 @@ export default function ContactList({
                       <span className="truncate">{contact.email}</span>
                     </div>
                   )}
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                    <UserCheck className="w-3 h-3 text-slate-400" />
+                    <span className="truncate">
+                      {contact.owner?.name || contact.creator?.name || (isScoped ? 'Allotted to You' : 'Unassigned')}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Groups & Tags */}

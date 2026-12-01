@@ -21,10 +21,12 @@ import {
 
 export default function CrmIntegrationSettings() {
   const [enabled, setEnabled] = useState(false);
-  const [crmName, setCrmName] = useState('DealSync');
-  const [apiUrl, setApiUrl] = useState('http://192.168.10.113:3000/api/leads');
-  const [apiKey, setApiKey] = useState('ds_live_c430febf4e7b16705f5ee27055f7530cb8f10830e7f36030');
-  const [tenantId, setTenantId] = useState('tenant-acme-corp');
+  const [crmName, setCrmName] = useState('');
+  const [apiUrl, setApiUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [hasSavedApiKey, setHasSavedApiKey] = useState(false);
+  const [maskedApiKey, setMaskedApiKey] = useState<string | null>(null);
+  const [tenantId, setTenantId] = useState('');
   const [autoSync, setAutoSync] = useState(true);
 
   const [showToken, setShowToken] = useState(false);
@@ -58,13 +60,16 @@ export default function CrmIntegrationSettings() {
     setIsLoading(true);
     try {
       const res = await api.get('/integrations/crm');
-      if (res && res.config) {
-        setEnabled(!!res.config.enabled);
-        setCrmName(res.config.crm_name || 'DealSync');
-        setApiUrl(res.config.api_url || 'http://192.168.10.113:3000/api/leads');
-        setApiKey(res.config.api_key || '');
-        setTenantId(res.config.tenant_id || 'tenant-acme-corp');
-        setAutoSync(res.config.auto_sync !== false);
+      const cfg = res?.config || res;
+      if (cfg) {
+        setEnabled(Boolean(cfg.enabled));
+        setCrmName(cfg.crm_name || '');
+        setApiUrl(cfg.api_url || '');
+        setApiKey('');
+        setHasSavedApiKey(Boolean(cfg.has_api_key));
+        setMaskedApiKey(cfg.masked_api_key || null);
+        setTenantId(cfg.tenant_id || '');
+        setAutoSync(cfg.auto_sync !== false);
       }
     } catch (err: any) {
       console.error('Failed to load CRM integration settings:', err);
@@ -78,7 +83,7 @@ export default function CrmIntegrationSettings() {
     setIsSaving(true);
     setMessage(null);
     try {
-      await api.put('/integrations/crm', {
+      const res = await api.put('/integrations/crm', {
         enabled,
         crm_name: crmName,
         api_url: apiUrl,
@@ -86,6 +91,12 @@ export default function CrmIntegrationSettings() {
         tenant_id: tenantId,
         auto_sync: autoSync,
       });
+      const saved = res?.config || res?.data;
+      if (saved) {
+        setHasSavedApiKey(Boolean(saved.has_api_key));
+        setMaskedApiKey(saved.masked_api_key || null);
+      }
+      setApiKey('');
       setMessage({ type: 'success', text: 'CRM integration settings saved successfully.' });
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Failed to save CRM settings.' });
@@ -100,14 +111,14 @@ export default function CrmIntegrationSettings() {
     try {
       const res = await api.post('/integrations/crm/test', {
         api_url: apiUrl,
-        api_key: apiKey,
+        api_key: apiKey || undefined,
         tenant_id: tenantId,
       });
       setTestResult({
-        success: true,
-        status: res.status || 200,
-        message: res.message || 'Connection successful! External CRM leads endpoint is reachable.',
-        details: res.sample_leads || res.data || null,
+        success: res.success !== false,
+        status: res.status_code || res.status || 200,
+        message: res.message || 'Connection test completed.',
+        details: res.preview || res.sample_leads || res.data || res.diagnostic || null,
       });
     } catch (err: any) {
       setTestResult({
@@ -141,11 +152,11 @@ export default function CrmIntegrationSettings() {
     }
   };
 
-  const sampleSnippet = `const response = await fetch("${apiUrl || 'http://192.168.10.113:3000/api/leads'}", {
+  const sampleSnippet = `const response = await fetch("${apiUrl || '<YOUR_CRM_LEADS_API_URL>'}", {
   method: "GET",
   headers: {
-    "Authorization": "Bearer ${apiKey ? apiKey.slice(0, 16) + '...' : '<YOUR_DEALSYNC_API_KEY>'}",
-    "x-tenant-id": "${tenantId || 'tenant-acme-corp'}",
+    "Authorization": "Bearer ${apiKey ? apiKey.slice(0, 8) + '...' : maskedApiKey || '<YOUR_CRM_API_KEY>'}",
+    "x-tenant-id": "${tenantId || '<YOUR_TENANT_ID>'}",
     "Content-Type": "application/json"
   }
 });
@@ -246,7 +257,7 @@ console.log(data);`;
                 type="text"
                 value={tenantId}
                 onChange={(e) => setTenantId(e.target.value)}
-                placeholder="e.g. tenant-acme-corp"
+                placeholder="e.g. your-tenant-id"
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
               />
             </div>
@@ -263,7 +274,7 @@ console.log(data);`;
                 required
                 value={apiUrl}
                 onChange={(e) => setApiUrl(e.target.value)}
-                placeholder="http://192.168.10.113:3000/api/leads"
+                placeholder="https://crm.example.com/api/leads"
                 className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
               />
             </div>
@@ -273,17 +284,24 @@ console.log(data);`;
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              REST API Secret Key / Bearer Token *
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                REST API Secret Key / Bearer Token {hasSavedApiKey ? '' : '*'}
+              </label>
+              {hasSavedApiKey && (
+                <span className="text-[10px] text-emerald-600 font-semibold">
+                  Key saved ({maskedApiKey})
+                </span>
+              )}
+            </div>
             <div className="relative">
               <Shield className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
               <input
                 type={showToken ? 'text' : 'password'}
-                required
+                required={!hasSavedApiKey}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder="ds_live_c430febf4e7b16705f5ee27055f7530cb8f10830e7f36030"
+                placeholder={hasSavedApiKey ? '•••••••••••••••• (Leave blank to keep existing key)' : 'Enter your CRM API key or Bearer token'}
                 className="w-full pl-9 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
               />
               <button

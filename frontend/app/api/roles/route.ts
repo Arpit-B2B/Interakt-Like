@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, requirePermission } from '@/lib/server/auth';
+import {
+  requireAuth,
+  requirePermission,
+  hasPermission,
+  isDepartmentScopedUser,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, withTransaction, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +17,15 @@ export async function GET(request: NextRequest) {
     }
 
     const { user } = authOrResponse;
+    if (
+      isDepartmentScopedUser(user) ||
+      (!hasPermission(user, 'manage_roles') && !hasPermission(user, 'manage_team'))
+    ) {
+      return NextResponse.json(
+        { message: 'Unauthorized. Role configuration is restricted to Admin users.' },
+        { status: 403 }
+      );
+    }
 
     const roles = await query<any>(
       `SELECT r.*, COUNT(DISTINCT ur.user_id) as user_count
@@ -67,6 +81,12 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user)) {
+      return NextResponse.json(
+        { message: 'Forbidden: Only Admin users can create custom roles.' },
+        { status: 403 }
+      );
+    }
     const body = await request.json();
     const { name, display_name, description, permissions } = body;
 

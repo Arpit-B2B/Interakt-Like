@@ -181,7 +181,7 @@ export default function GeneralSettings() {
                 required
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="e.g. ABC Technologies"
+                placeholder="e.g. B2B Exports LLC"
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
               />
             </div>

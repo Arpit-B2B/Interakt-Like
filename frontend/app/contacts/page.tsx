@@ -6,10 +6,16 @@ import ContactList from '@/components/contacts/ContactList';
 import CreateContactModal from '@/components/contacts/CreateContactModal';
 import ImportContactsModal from '@/components/contacts/ImportContactsModal';
 import { api } from '@/lib/apiClient';
-import { Contact } from '@/lib/types';
+import { Contact, User } from '@/lib/types';
+import { useAuth } from '@/context/AuthContext';
+import { isScopedDepartmentUser } from '@/lib/department';
 
 export default function ContactsPage() {
+  const { user } = useAuth();
+  const isScoped = isScopedDepartmentUser(user);
+
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [assignableUsers, setAssignableUsers] = useState<User[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [optInFilter, setOptInFilter] = useState<'all' | 'opted_in' | 'opted_out' | 'pending'>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -33,10 +39,37 @@ export default function ContactsPage() {
     fetchContacts();
   }, [searchTerm, optInFilter]);
 
+  useEffect(() => {
+    if (!user || isScoped) {
+      setAssignableUsers([]);
+      return;
+    }
+    api
+      .get('/team')
+      .then((res) => {
+        const users: User[] = Array.isArray(res?.users) ? res.users : Array.isArray(res) ? res : [];
+        setAssignableUsers(users.filter((u) => u.status === 'active'));
+      })
+      .catch(() => {});
+  }, [user, isScoped]);
+
+  const handleAllotContact = async (contactId: number, ownerId: number | null) => {
+    try {
+      await api.put(`/contacts/${contactId}`, { owner_id: ownerId });
+      await fetchContacts();
+    } catch (err: any) {
+      alert(err.message || 'Failed to allot contact.');
+    }
+  };
+
   return (
     <AppLayout
       title="Customer CRM Directory"
-      subtitle="Manage all WhatsApp contacts, company profiles, tags, and lead scores"
+      subtitle={
+        isScoped
+          ? 'View and manage contacts you created/added or that have been allotted to you'
+          : 'Manage all WhatsApp contacts, allot leads to team members, tags, and lead scores'
+      }
     >
       <ContactList
         contacts={contacts}
@@ -46,12 +79,16 @@ export default function ContactsPage() {
         setSearchTerm={setSearchTerm}
         optInFilter={optInFilter}
         setOptInFilter={setOptInFilter}
+        isScoped={isScoped}
+        assignableUsers={assignableUsers}
+        onAllotContact={handleAllotContact}
       />
 
       <CreateContactModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onSuccess={fetchContacts}
+        assignableUsers={assignableUsers}
       />
 
       <ImportContactsModal

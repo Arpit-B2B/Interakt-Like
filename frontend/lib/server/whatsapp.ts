@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { query, queryOne, execute, toIsoString, parseJson } from './db';
+import { decryptSecret, verifyHmacSha256Signature } from './crypto';
 
 export interface WhatsAppWindowDetails {
   is_active: boolean;
@@ -58,6 +59,71 @@ export function getWindowDetails(windowExpiresAt: string | null | undefined): Wh
       : null,
     can_send_freeform: true,
     expires_at: new Date(expiresTime).toISOString(),
+  };
+}
+
+export function verifyMetaWebhookSignature(
+  rawBody: string,
+  signatureHeader: string | null
+): { valid: boolean; status: number; reason?: string } {
+  const appSecret = (process.env.META_APP_SECRET || process.env.WHATSAPP_APP_SECRET || '').trim();
+
+  if (!appSecret) {
+    if (process.env.NODE_ENV !== 'production' && process.env.WHATSAPP_ALLOW_UNSIGNED_WEBHOOKS === 'true') {
+      console.warn(
+        'WHATSAPP_ALLOW_UNSIGNED_WEBHOOKS=true is enabled in non-production mode; skipping X-Hub-Signature-256 check.'
+      );
+      return { valid: true, status: 200 };
+    }
+    return {
+      valid: false,
+      status: 503,
+      reason: 'META_APP_SECRET is not configured on the server.',
+    };
+  }
+
+  if (!signatureHeader) {
+    return {
+      valid: false,
+      status: 401,
+      reason: 'Missing X-Hub-Signature-256 header.',
+    };
+  }
+
+  if (!verifyHmacSha256Signature(rawBody, signatureHeader, appSecret)) {
+    return {
+      valid: false,
+      status: 401,
+      reason: 'Invalid X-Hub-Signature-256 signature.',
+    };
+  }
+
+  return { valid: true, status: 200 };
+}
+
+/**
+ * Fetch and decrypt the active WhatsApp Cloud API credentials for a tenant.
+ */
+export async function getConnectedWhatsAppAccount(tenantId: number): Promise<{
+  id: number;
+  tenant_id: number;
+  phone_number_id: string;
+  whatsapp_business_account_id: string | null;
+  display_phone_number: string | null;
+  access_token: string;
+  webhook_verify_token: string | null;
+  status: string;
+} | null> {
+  const account = await queryOne<any>(
+    "SELECT id, tenant_id, phone_number_id, whatsapp_business_account_id, display_phone_number, encrypted_access_token, webhook_verify_token, status FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
+    [tenantId]
+  );
+
+  if (!account) return null;
+
+  return {
+    ...account,
+    access_token: decryptSecret(account.encrypted_access_token),
   };
 }
 
@@ -131,12 +197,9 @@ export async function uploadMediaToMeta({
   fileName?: string;
 }): Promise<{ success: boolean; mediaId?: string; error?: string }> {
   try {
-    const account = await queryOne<any>(
-      "SELECT phone_number_id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
-      [tenantId]
-    );
+    const account = await getConnectedWhatsAppAccount(tenantId);
 
-    if (!account?.phone_number_id || !account?.encrypted_access_token) {
+    if (!account?.phone_number_id || !account?.access_token) {
       return { success: false, error: 'No active WhatsApp Cloud API account connected.' };
     }
 
@@ -174,7 +237,7 @@ export async function uploadMediaToMeta({
       {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${account.encrypted_access_token}`,
+          Authorization: `Bearer ${account.access_token}`,
         },
         body: form,
       }
@@ -206,6 +269,7 @@ export async function sendMetaWhatsAppMessage({
   templateLanguage = 'en_US',
   components,
   mediaUrl,
+  skipTemplateFallback = false,
 }: {
   tenantId: number;
   toPhone: string;
@@ -215,14 +279,12 @@ export async function sendMetaWhatsAppMessage({
   templateLanguage?: string;
   components?: any[];
   mediaUrl?: string;
+  skipTemplateFallback?: boolean;
 }): Promise<{ success: boolean; metaMessageId?: string; error?: string }> {
   try {
-    const account = await queryOne<any>(
-      "SELECT phone_number_id, encrypted_access_token, status FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
-      [tenantId]
-    );
+    const account = await getConnectedWhatsAppAccount(tenantId);
 
-    if (!account || !account.phone_number_id || !account.encrypted_access_token) {
+    if (!account || !account.phone_number_id || !account.access_token) {
       return { success: false, error: 'No active WhatsApp Cloud API account connected in workspace settings.' };
     }
 
@@ -242,7 +304,7 @@ export async function sendMetaWhatsAppMessage({
       let tName = templateName;
       let tLang = templateLanguage || 'en_US';
 
-      if (!tName || tName === 'hello_world') {
+      if (!skipTemplateFallback && (!tName || tName === 'hello_world')) {
         // Prefer first approved custom business template
         const fallbackTpl = await queryOne<any>(
           "SELECT name, language FROM templates WHERE tenant_id = ? AND status = 'approved' AND name != 'hello_world' ORDER BY id ASC LIMIT 1",
@@ -289,7 +351,7 @@ export async function sendMetaWhatsAppMessage({
       {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${account.encrypted_access_token}`,
+          Authorization: `Bearer ${account.access_token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
@@ -335,12 +397,9 @@ export async function sendMetaReaction({
   emoji: string;
 }): Promise<{ success: boolean; error?: string }> {
   try {
-    const account = await queryOne<any>(
-      "SELECT phone_number_id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
-      [tenantId]
-    );
+    const account = await getConnectedWhatsAppAccount(tenantId);
 
-    if (!account?.phone_number_id || !account?.encrypted_access_token) {
+    if (!account?.phone_number_id || !account?.access_token) {
       return { success: false, error: 'No active WhatsApp account connected.' };
     }
 
@@ -365,7 +424,7 @@ export async function sendMetaReaction({
       {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${account.encrypted_access_token}`,
+          Authorization: `Bearer ${account.access_token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),

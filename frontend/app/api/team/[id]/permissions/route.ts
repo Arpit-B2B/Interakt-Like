@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requirePermission } from '@/lib/server/auth';
+import { requirePermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, withTransaction } from '@/lib/server/db';
 
 export async function PUT(
@@ -13,6 +13,12 @@ export async function PUT(
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user)) {
+      return NextResponse.json(
+        { message: 'Forbidden: Only Admin users can update member role permissions.' },
+        { status: 403 }
+      );
+    }
     const targetUserId = Number(params.id);
     const body = await request.json();
     const { permissions } = body;

@@ -2,7 +2,12 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { requireAuth, userCanAccessConversation, hasPermission } from '@/lib/server/auth';
+import {
+  requireAuth,
+  userCanAccessConversation,
+  hasPermission,
+  isDepartmentScopedUser,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString, parseJson } from '@/lib/server/db';
 import { getWindowDetails, sendMetaWhatsAppMessage } from '@/lib/server/whatsapp';
 
@@ -242,11 +247,39 @@ export async function POST(
 
     if (conversation.contact_phone) {
       const isTemplate = messageType === 'template';
+      const scopedUser = isDepartmentScopedUser(user);
       let templateName = isTemplate ? metadata?.template_name : undefined;
       let templateLanguage = isTemplate ? (metadata?.template_language || 'en_US') : undefined;
       let components = isTemplate ? metadata?.components : undefined;
 
-      if (isTemplate && !templateName) {
+      if (isTemplate && scopedUser) {
+        if (templateName) {
+          const ownedTpl = await queryOne<any>(
+            'SELECT id, name, language FROM templates WHERE tenant_id = ? AND name = ? AND created_by = ? LIMIT 1',
+            [user.tenant_id, templateName, user.id]
+          );
+          if (!ownedTpl) {
+            return NextResponse.json(
+              { message: 'Forbidden: You can only send WhatsApp templates that you created.' },
+              { status: 403 }
+            );
+          }
+          templateLanguage = ownedTpl.language || templateLanguage;
+        } else {
+          const ownedFallbackTpl = await queryOne<any>(
+            "SELECT name, language FROM templates WHERE tenant_id = ? AND created_by = ? AND status = 'approved' AND name != 'hello_world' ORDER BY id ASC LIMIT 1",
+            [user.tenant_id, user.id]
+          );
+          if (!ownedFallbackTpl) {
+            return NextResponse.json(
+              { message: 'You have no approved templates of your own. Create a template first to send template messages.' },
+              { status: 422 }
+            );
+          }
+          templateName = ownedFallbackTpl.name;
+          templateLanguage = ownedFallbackTpl.language || 'en_US';
+        }
+      } else if (isTemplate && !templateName) {
         const approvedTpl = await queryOne<any>(
           "SELECT name, language FROM templates WHERE tenant_id = ? AND status = 'approved' AND name != 'hello_world' ORDER BY id ASC LIMIT 1",
           [user.tenant_id]
@@ -265,6 +298,7 @@ export async function POST(
         templateName,
         templateLanguage,
         components,
+        skipTemplateFallback: scopedUser,
         mediaUrl: attachmentData?.file_path
           ? `https://scuttle-surfboard-sixteen.ngrok-free.dev${attachmentData.file_path}`
           : undefined,

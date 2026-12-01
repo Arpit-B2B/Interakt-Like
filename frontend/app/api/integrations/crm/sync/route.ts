@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson } from '@/lib/server/db';
+import { decryptSecret } from '@/lib/server/crypto';
 
 export async function POST(request: Request) {
   try {
@@ -10,14 +11,42 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+      return NextResponse.json(
+        { message: 'Unauthorized. CRM sync is restricted to Admin users.' },
+        { status: 403 }
+      );
+    }
 
     const tenant = await queryOne<any>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
     const currentSettings = parseJson<Record<string, any>>(tenant?.settings, {});
     const config = currentSettings.crm_integration || {};
 
-    const apiUrl = config.api_url || 'http://192.168.10.113:3000/api/leads';
-    const apiKey = config.api_key || '';
-    const externalTenant = config.tenant_id || 'tenant-acme-corp';
+    const apiUrl = String(config.api_url || '').trim();
+    const apiKey = decryptSecret(config.api_key);
+    const externalTenant = String(config.tenant_id || '').trim();
+
+    if (!apiUrl || !apiKey) {
+      return NextResponse.json(
+        {
+          message: 'External CRM integration is not configured. Please save your CRM API URL and API key in Settings first.',
+          synced_count: 0,
+        },
+        { status: 422 }
+      );
+    }
+
+    try {
+      const parsed = new URL(apiUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol)) {
+        throw new Error('Invalid protocol');
+      }
+    } catch {
+      return NextResponse.json(
+        { message: 'Configured CRM API URL is invalid.', synced_count: 0 },
+        { status: 422 }
+      );
+    }
 
     let syncedCount = 0;
     const errors: string[] = [];
@@ -28,13 +57,17 @@ export async function POST(request: Request) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10000);
 
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      };
+      if (externalTenant) {
+        headers['x-tenant-id'] = externalTenant;
+      }
+
       const res = await fetch(apiUrl, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'x-tenant-id': externalTenant,
-          'Content-Type': 'application/json',
-        },
+        headers,
         signal: controller.signal,
       });
 

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -25,6 +25,13 @@ export async function GET(
 
     if (!template) {
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
+    }
+
+    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only view WhatsApp templates that you created.' },
+        { status: 403 }
+      );
     }
 
     const parsedHeader = parseJson(template.header, null);
@@ -71,6 +78,13 @@ export async function PUT(
 
     if (!existing) {
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
+    }
+
+    if (isDepartmentScopedUser(user) && existing.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only edit WhatsApp templates that you created.' },
+        { status: 403 }
+      );
     }
 
     const body = await request.json();
@@ -224,15 +238,29 @@ export async function DELETE(
     }
 
     const { user } = authOrResponse;
+    if (!hasPermission(user, 'send_templates')) {
+      return NextResponse.json(
+        { message: 'Forbidden: You do not have permission to delete templates.' },
+        { status: 403 }
+      );
+    }
+
     const templateId = Number(params.id);
 
     const template = await queryOne<any>(
-      'SELECT id FROM templates WHERE id = ? AND tenant_id = ?',
+      'SELECT id, created_by FROM templates WHERE id = ? AND tenant_id = ?',
       [templateId, user.tenant_id]
     );
 
     if (!template) {
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
+    }
+
+    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only delete WhatsApp templates that you created.' },
+        { status: 403 }
+      );
     }
 
     await execute('DELETE FROM templates WHERE id = ?', [template.id]);

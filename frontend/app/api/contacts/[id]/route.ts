@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  isDepartmentScopedUser,
+  userCanAccessContact,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 import { normalizePhone, findExistingContactByPhone } from '@/lib/server/contacts';
 
@@ -28,6 +33,13 @@ export async function GET(
 
     if (!contact) {
       return NextResponse.json({ message: 'Contact not found.' }, { status: 404 });
+    }
+
+    if (!(await userCanAccessContact(user, contact.id))) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only view contacts you created or were allotted.' },
+        { status: 403 }
+      );
     }
 
     const tags = await query<any>(
@@ -113,8 +125,35 @@ export async function PUT(
       return NextResponse.json({ message: 'Contact not found.' }, { status: 404 });
     }
 
+    if (!(await userCanAccessContact(user, contact.id))) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only update contacts you created or were allotted.' },
+        { status: 403 }
+      );
+    }
+
     const { name, phone, email, company, location, status, lead_score, lead_category, owner_id, tag_ids } = body;
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const scopedUser = isDepartmentScopedUser(user);
+
+    let nextOwnerId = contact.owner_id;
+    if (!scopedUser && owner_id !== undefined) {
+      if (owner_id === null || owner_id === '') {
+        nextOwnerId = null;
+      } else {
+        const targetOwner = await queryOne<{ id: number }>(
+          'SELECT id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1',
+          [Number(owner_id), user.tenant_id]
+        );
+        if (!targetOwner) {
+          return NextResponse.json(
+            { message: 'Selected allotted user was not found in this workspace.' },
+            { status: 422 }
+          );
+        }
+        nextOwnerId = targetOwner.id;
+      }
+    }
 
     let normalizedPhone: string | null = null;
     if (phone !== undefined && phone !== null && phone !== '') {
@@ -156,19 +195,19 @@ export async function PUT(
              status = COALESCE(?, status),
              lead_score = COALESCE(?, lead_score),
              lead_category = COALESCE(?, lead_category),
-             owner_id = COALESCE(?, owner_id),
+             owner_id = ?,
              updated_at = ?
          WHERE id = ?`,
         [
           name ?? null,
           normalizedPhone ?? null,
-          email ?? contact.email,
-          company ?? contact.company,
-          location ?? contact.location,
+          email !== undefined ? email : contact.email,
+          company !== undefined ? company : contact.company,
+          location !== undefined ? location : contact.location,
           status ?? null,
           lead_score ?? null,
           lead_category ?? null,
-          owner_id ?? null,
+          nextOwnerId,
           nowStr,
           contact.id,
         ]
@@ -247,6 +286,13 @@ export async function DELETE(
 
     if (!contact) {
       return NextResponse.json({ message: 'Contact not found.' }, { status: 404 });
+    }
+
+    if (!(await userCanAccessContact(user, contact.id))) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only delete contacts you created or were allotted.' },
+        { status: 403 }
+      );
     }
 
     await execute('DELETE FROM contact_tags WHERE contact_id = ?', [contact.id]);

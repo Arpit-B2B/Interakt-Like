@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
-import { executeCampaignDispatch } from '@/lib/server/campaigns';
+import { executeCampaignDispatch, resolveCampaignAudience } from '@/lib/server/campaigns';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,9 +17,20 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get('search');
     const status = searchParams.get('status');
+    const scopedUser = isDepartmentScopedUser(user);
 
     const whereClauses: string[] = ['c.tenant_id = ?'];
     const whereParams: any[] = [user.tenant_id];
+
+    const summaryWhereClauses: string[] = ['tenant_id = ?'];
+    const summaryParams: any[] = [user.tenant_id];
+
+    if (scopedUser) {
+      whereClauses.push('c.created_by = ?');
+      whereParams.push(user.id);
+      summaryWhereClauses.push('created_by = ?');
+      summaryParams.push(user.id);
+    }
 
     if (status && status !== 'all') {
       whereClauses.push('c.status = ?');
@@ -43,8 +54,8 @@ export async function GET(request: NextRequest) {
          COALESCE(SUM(read_count), 0) as total_read,
          COALESCE(SUM(failed_count), 0) as total_failed
        FROM campaigns
-       WHERE tenant_id = ?`,
-      [user.tenant_id]
+       WHERE ${summaryWhereClauses.join(' AND ')}`,
+      summaryParams
     );
 
     // Fetch campaigns
@@ -139,10 +150,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Verify template exists
+    // Verify template exists for tenant
     const template = await queryOne<any>(
-      'SELECT * FROM templates WHERE id = ?',
-      [template_id]
+      'SELECT * FROM templates WHERE id = ? AND tenant_id = ?',
+      [template_id, user.tenant_id]
     );
 
     if (!template) {
@@ -150,6 +161,25 @@ export async function POST(request: NextRequest) {
         { errors: { template_id: ['Selected template does not exist.'] } },
         { status: 422 }
       );
+    }
+
+    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only use WhatsApp templates that you created.' },
+        { status: 403 }
+      );
+    }
+
+    let formattedScheduledAt: string | null = null;
+    if (!send_now && scheduled_at) {
+      const parsedSchedule = new Date(scheduled_at);
+      if (isNaN(parsedSchedule.getTime())) {
+        return NextResponse.json(
+          { message: 'Invalid scheduled_at date/time.', errors: { scheduled_at: ['Please enter a valid schedule date and time.'] } },
+          { status: 422 }
+        );
+      }
+      formattedScheduledAt = parsedSchedule.toISOString().slice(0, 19).replace('T', ' ');
     }
 
     const cleanTargetType = ['all', 'groups', 'tags', 'contacts'].includes(target_type)
@@ -160,29 +190,26 @@ export async function POST(request: NextRequest) {
       ? target_ids.map(Number).filter(Boolean)
       : [];
 
-    // Calculate eligible audience recipients (exclude opted-out contacts)
-    let audienceSql =
-      "SELECT DISTINCT c.id, c.name, c.phone FROM contacts c WHERE c.tenant_id = ? AND COALESCE(c.opt_in_status, 'opted_in') != 'opted_out'";
-    const audienceParams: any[] = [user.tenant_id];
-
-    if (cleanTargetType === 'groups' && cleanTargetIds.length > 0) {
-      audienceSql += ` AND EXISTS (SELECT 1 FROM contact_group_members cgm WHERE cgm.contact_id = c.id AND cgm.group_id IN (${cleanTargetIds.map(() => '?').join(',')}))`;
-      audienceParams.push(...cleanTargetIds);
-    } else if (cleanTargetType === 'tags' && cleanTargetIds.length > 0) {
-      audienceSql += ` AND EXISTS (SELECT 1 FROM contact_tags ct WHERE ct.contact_id = c.id AND ct.tag_id IN (${cleanTargetIds.map(() => '?').join(',')}))`;
-      audienceParams.push(...cleanTargetIds);
-    } else if (cleanTargetType === 'contacts' && cleanTargetIds.length > 0) {
-      audienceSql += ` AND c.id IN (${cleanTargetIds.map(() => '?').join(',')})`;
-      audienceParams.push(...cleanTargetIds);
-    }
-
-    const targetRecipients = await query<any>(audienceSql, audienceParams);
+    // Calculate eligible audience recipients (exclude opted-out contacts and apply visibility scoping)
+    const targetRecipients = await resolveCampaignAudience(
+      user.tenant_id,
+      cleanTargetType,
+      cleanTargetIds,
+      { user }
+    );
     const audienceCount = targetRecipients.length;
+
+    if (send_now && audienceCount === 0) {
+      return NextResponse.json(
+        { message: 'Cannot launch immediately: target audience has 0 eligible opted-in contacts.' },
+        { status: 422 }
+      );
+    }
 
     let initialStatus = 'draft';
     if (send_now) {
       initialStatus = 'processing';
-    } else if (scheduled_at) {
+    } else if (formattedScheduledAt) {
       initialStatus = 'scheduled';
     }
 
@@ -194,10 +221,11 @@ export async function POST(request: NextRequest) {
 
     const res = await execute(
       `INSERT INTO campaigns 
-       (tenant_id, name, description, template_id, template_params, target_type, target_ids, status, scheduled_at, started_at, total_recipients, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (tenant_id, created_by, name, description, template_id, template_params, target_type, target_ids, status, scheduled_at, started_at, total_recipients, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         user.tenant_id,
+        user.id,
         name.trim(),
         description ? description.trim() : null,
         template_id,
@@ -205,7 +233,7 @@ export async function POST(request: NextRequest) {
         cleanTargetType,
         JSON.stringify(cleanTargetIds),
         initialStatus,
-        scheduled_at ? new Date(scheduled_at).toISOString().slice(0, 19).replace('T', ' ') : null,
+        formattedScheduledAt,
         send_now ? nowStr : null,
         audienceCount,
         nowStr,
@@ -224,7 +252,7 @@ export async function POST(request: NextRequest) {
       {
         message: send_now
           ? `Campaign "${name}" created and dispatched to ${audienceCount} recipients.`
-          : scheduled_at
+          : formattedScheduledAt
           ? `Campaign "${name}" scheduled for ${scheduled_at}.`
           : `Campaign "${name}" saved as draft.`,
         campaign_id: campaignId,

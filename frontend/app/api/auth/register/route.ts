@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { queryOne, execute, withTransaction } from '@/lib/server/db';
 import { hashPassword, createSanctumToken } from '@/lib/server/auth';
+import { ensureDefaultDepartments } from '@/lib/server/departments';
 
 function slugify(text: string): string {
   return text
@@ -141,6 +142,7 @@ export async function POST(request: Request) {
     });
 
     const token = await createSanctumToken(result.userId);
+    await ensureDefaultDepartments(result.tenantId);
 
     return NextResponse.json(
       {

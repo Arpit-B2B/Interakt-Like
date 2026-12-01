@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString, parseJson } from '@/lib/server/db';
+import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,13 +13,16 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+      return NextResponse.json(
+        { message: 'Forbidden: Only Admin users can sync all workspace templates from Meta WABA.' },
+        { status: 403 }
+      );
+    }
 
-    const account = await queryOne<any>(
-      "SELECT whatsapp_business_account_id, encrypted_access_token, status FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
-      [user.tenant_id]
-    );
+    const account = await getConnectedWhatsAppAccount(user.tenant_id);
 
-    if (!account || !account.whatsapp_business_account_id || !account.encrypted_access_token) {
+    if (!account || !account.whatsapp_business_account_id || !account.access_token) {
       return NextResponse.json(
         { message: 'WhatsApp Cloud API account not connected. Please connect in Settings first.' },
         { status: 400 }
@@ -26,7 +30,7 @@ export async function POST(request: Request) {
     }
 
     const wabaId = account.whatsapp_business_account_id;
-    const token = account.encrypted_access_token;
+    const token = account.access_token;
 
     // Fetch approved & pending message templates from Meta Graph API
     const metaUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
@@ -125,10 +129,11 @@ export async function POST(request: Request) {
         );
       } else {
         await execute(
-          `INSERT INTO templates (tenant_id, name, category, language, header, body, footer, buttons, meta_template_id, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO templates (tenant_id, created_by, name, category, language, header, body, footer, buttons, meta_template_id, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             user.tenant_id,
+            user.id,
             name,
             category,
             language,

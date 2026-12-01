@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  isDepartmentScopedUser,
+  buildContactVisibilityCondition,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 import { normalizePhone, findExistingContactByPhone } from '@/lib/server/contacts';
 
@@ -31,6 +36,12 @@ export async function GET(request: NextRequest) {
 
     const whereClauses: string[] = ['c.tenant_id = ?'];
     const whereParams: any[] = [user.tenant_id];
+
+    const visibility = buildContactVisibilityCondition(user, 'c');
+    if (visibility.sql !== '1=1') {
+      whereClauses.push(visibility.sql);
+      whereParams.push(...visibility.params);
+    }
 
     if (groupId) {
       whereClauses.push('EXISTS (SELECT 1 FROM contact_group_members cgm WHERE cgm.contact_id = c.id AND cgm.group_id = ?)');
@@ -72,9 +83,10 @@ export async function GET(request: NextRequest) {
     const lastPage = Math.max(1, Math.ceil(total / perPage));
 
     const contacts = await query<any>(
-      `SELECT c.*, u.id as u_id, u.name as u_name
+      `SELECT c.*, u.id as u_id, u.name as u_name, cu.id as cu_id, cu.name as cu_name
        FROM contacts c
        LEFT JOIN users u ON c.owner_id = u.id
+       LEFT JOIN users cu ON c.created_by = cu.id
        WHERE ${whereSql}
        ORDER BY c.last_interaction_at DESC
        LIMIT ? OFFSET ?`,
@@ -114,6 +126,7 @@ export async function GET(request: NextRequest) {
       id: c.id,
       tenant_id: c.tenant_id,
       owner_id: c.owner_id,
+      created_by: c.created_by ?? null,
       name: c.name,
       phone: c.phone,
       email: c.email,
@@ -131,6 +144,7 @@ export async function GET(request: NextRequest) {
       tags: tagsByContact[c.id] || [],
       groups: groupsByContact[c.id] || [],
       owner: c.u_id ? { id: c.u_id, name: c.u_name } : null,
+      creator: c.cu_id ? { id: c.cu_id, name: c.cu_name } : null,
     }));
 
     return NextResponse.json({
@@ -203,15 +217,36 @@ export async function POST(request: Request) {
     }
 
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const scopedUser = isDepartmentScopedUser(user);
+    let resolvedOwnerId: number | null = user.id;
+
+    if (!scopedUser && owner_id !== undefined) {
+      if (owner_id === null || owner_id === '') {
+        resolvedOwnerId = null;
+      } else {
+        const targetOwner = await queryOne<{ id: number }>(
+          'SELECT id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1',
+          [Number(owner_id), user.tenant_id]
+        );
+        if (!targetOwner) {
+          return NextResponse.json(
+            { message: 'Selected allotted user was not found in this workspace.' },
+            { status: 422 }
+          );
+        }
+        resolvedOwnerId = targetOwner.id;
+      }
+    }
 
     let res;
     try {
       res = await execute(
-        `INSERT INTO contacts (tenant_id, owner_id, name, phone, email, company, location, status, lead_score, lead_category, last_interaction_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 15, 'warm', ?, ?, ?)`,
+        `INSERT INTO contacts (tenant_id, owner_id, created_by, name, phone, email, company, location, status, lead_score, lead_category, last_interaction_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 15, 'warm', ?, ?, ?)`,
         [
           user.tenant_id,
-          owner_id ?? user.id,
+          resolvedOwnerId,
+          user.id,
           name,
           normalizedPhone,
           email ?? null,

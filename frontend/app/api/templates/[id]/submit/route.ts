@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
+import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,12 @@ export async function POST(
     }
 
     const { user } = authOrResponse;
+    if (!hasPermission(user, 'send_templates')) {
+      return NextResponse.json(
+        { message: 'Forbidden: You do not have permission to submit templates.' },
+        { status: 403 }
+      );
+    }
     const templateId = Number(params.id);
 
     const template = await queryOne<any>(
@@ -27,15 +34,19 @@ export async function POST(
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
-    const account = await queryOne<any>(
-      "SELECT whatsapp_business_account_id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
-      [user.tenant_id]
-    );
+    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only submit WhatsApp templates that you created.' },
+        { status: 403 }
+      );
+    }
+
+    const account = await getConnectedWhatsAppAccount(user.tenant_id);
 
     let realMetaId = 'waba_tpl_' + crypto.randomBytes(6).toString('hex');
     let metaNote = 'Template submitted for review.';
 
-    if (account && account.encrypted_access_token && account.whatsapp_business_account_id) {
+    if (account && account.access_token && account.whatsapp_business_account_id) {
       try {
         const components: any[] = [];
         if (template.header) {
@@ -75,7 +86,7 @@ export async function POST(
           {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${account.encrypted_access_token}`,
+              Authorization: `Bearer ${account.access_token}`,
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({

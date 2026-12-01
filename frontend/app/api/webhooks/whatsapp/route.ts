@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyMetaWebhook, processWebhookEvent } from '@/lib/server/whatsapp';
+import { verifyMetaWebhook, verifyMetaWebhookSignature, processWebhookEvent } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,12 +25,30 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const payload = await request.json();
+    const rawBody = await request.text();
+    const signatureHeader = request.headers.get('x-hub-signature-256');
+    const sigCheck = verifyMetaWebhookSignature(rawBody, signatureHeader);
+
+    if (!sigCheck.valid) {
+      console.warn('Rejected Meta webhook request:', sigCheck.reason);
+      return NextResponse.json(
+        { message: sigCheck.reason || 'Invalid webhook signature' },
+        { status: sigCheck.status }
+      );
+    }
+
+    let payload: any;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      return NextResponse.json({ message: 'Invalid JSON payload' }, { status: 400 });
+    }
+
     await processWebhookEvent(payload);
     return NextResponse.json({ status: 'EVENT_RECEIVED' }, { status: 200 });
   } catch (error: any) {
     console.error('Webhook error:', error);
-    // Meta requires 200 OK to acknowledge receipt
+    // Meta requires 200 OK to acknowledge receipt after signature verification passes
     return NextResponse.json({ status: 'EVENT_RECEIVED' }, { status: 200 });
   }
 }

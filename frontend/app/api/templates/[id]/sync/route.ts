@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
+import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,6 +16,12 @@ export async function POST(
     }
 
     const { user } = authOrResponse;
+    if (!hasPermission(user, 'send_templates')) {
+      return NextResponse.json(
+        { message: 'Forbidden: You do not have permission to sync templates.' },
+        { status: 403 }
+      );
+    }
     const templateId = Number(params.id);
 
     const template = await queryOne<any>(
@@ -26,20 +33,24 @@ export async function POST(
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
-    const account = await queryOne<any>(
-      "SELECT whatsapp_business_account_id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
-      [user.tenant_id]
-    );
+    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only sync WhatsApp templates that you created.' },
+        { status: 403 }
+      );
+    }
+
+    const account = await getConnectedWhatsAppAccount(user.tenant_id);
 
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
-    if (account && account.encrypted_access_token && (template.meta_template_id || template.name)) {
+    if (account && account.access_token && (template.meta_template_id || template.name)) {
       try {
         let metaUrl = '';
         if (template.meta_template_id && !template.meta_template_id.startsWith('waba_tpl_')) {
-          metaUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(template.meta_template_id)}?access_token=${encodeURIComponent(account.encrypted_access_token)}`;
+          metaUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(template.meta_template_id)}?access_token=${encodeURIComponent(account.access_token)}`;
         } else {
-          metaUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(account.whatsapp_business_account_id)}/message_templates?name=${encodeURIComponent(template.name)}&access_token=${encodeURIComponent(account.encrypted_access_token)}`;
+          metaUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(account.whatsapp_business_account_id || '')}/message_templates?name=${encodeURIComponent(template.name)}&access_token=${encodeURIComponent(account.access_token)}`;
         }
 
         const metaRes = await fetch(metaUrl);

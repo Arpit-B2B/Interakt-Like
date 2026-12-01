@@ -5,6 +5,10 @@ import { Conversation, Contact, StarredMessage } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
 import {
+  formatWhatsAppFullDateTime,
+  formatWhatsAppListTimestamp,
+} from '@/lib/dateFormat';
+import {
   Search,
   MessageSquare,
   Users,
@@ -197,22 +201,22 @@ export default function ConversationList({
   ];
 
   return (
-    <div className="w-72 lg:w-84 bg-white border-r border-slate-200 flex flex-col h-full shrink-0 overflow-hidden">
+    <div className="w-[280px] sm:w-[300px] lg:w-[320px] bg-white border-r border-slate-200 flex flex-col h-full shrink-0 overflow-hidden">
       {/* 1. Top Mode Selector: Chats vs Contacts vs Starred */}
-      <div className="p-3 pb-0 border-b border-slate-100">
-        <div className="grid grid-cols-3 p-1 bg-slate-100 rounded-xl gap-1 text-xs font-bold">
+      <div className="px-2.5 pt-2.5 pb-2 border-b border-slate-100 space-y-2">
+        <div className="grid grid-cols-3 p-0.5 bg-slate-100 rounded-lg gap-0.5 text-[11px] font-semibold">
           <button
             onClick={() => setActivePaneTab('chats')}
-            className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 transition ${
+            className={`py-1.5 px-1.5 rounded-md flex items-center justify-center gap-1 transition ${
               activePaneTab === 'chats'
-                ? 'bg-white text-emerald-700 shadow-sm'
+                ? 'bg-white text-emerald-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>Chats</span>
             <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+              className={`text-[10px] px-1.5 rounded-full font-bold leading-4 ${
                 activePaneTab === 'chats'
                   ? 'bg-emerald-100 text-emerald-800'
                   : 'bg-slate-200 text-slate-700'
@@ -224,30 +228,32 @@ export default function ConversationList({
 
           <button
             onClick={() => setActivePaneTab('contacts')}
-            className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 transition ${
+            className={`py-1.5 px-1.5 rounded-md flex items-center justify-center gap-1 transition ${
               activePaneTab === 'contacts'
-                ? 'bg-white text-emerald-700 shadow-sm'
+                ? 'bg-white text-emerald-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span>Contacts</span>
-            <span
-              className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                activePaneTab === 'contacts'
-                  ? 'bg-blue-100 text-blue-800'
-                  : 'bg-slate-200 text-slate-700'
-              }`}
-            >
-              {contacts.length > 0 ? contacts.length : 'CRM'}
-            </span>
+            {contacts.length > 0 && (
+              <span
+                className={`text-[10px] px-1.5 rounded-full font-bold leading-4 ${
+                  activePaneTab === 'contacts'
+                    ? 'bg-blue-100 text-blue-800'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {contacts.length}
+              </span>
+            )}
           </button>
 
           <button
             onClick={() => setActivePaneTab('starred')}
-            className={`py-2 px-2 rounded-lg flex items-center justify-center gap-1 transition ${
+            className={`py-1.5 px-1.5 rounded-md flex items-center justify-center gap-1 transition ${
               activePaneTab === 'starred'
-                ? 'bg-white text-amber-700 shadow-sm'
+                ? 'bg-white text-amber-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -258,27 +264,27 @@ export default function ConversationList({
 
         {/* 2. Sub-Search & Filters */}
         {activePaneTab === 'chats' ? (
-          <div className="py-2.5 space-y-2">
+          <div className="space-y-1.5">
             {/* Line Manager Switcher: Personal vs Team Chats Tab Switcher (Visible to Line Managers ONLY) */}
             {isLineManager && (
-              <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl gap-1 text-xs font-bold shadow-inner">
+              <div className="grid grid-cols-2 p-0.5 bg-slate-100 rounded-lg gap-0.5 text-[11px] font-bold">
                 <button
                   type="button"
                   onClick={() => {
                     setChatScope?.('personal');
                     setSelectedSubordinate?.(null);
                   }}
-                  className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition ${
+                  className={`py-1 px-1.5 rounded-md flex items-center justify-center gap-1 transition ${
                     chatScope === 'personal'
-                      ? 'bg-white text-emerald-700 shadow-sm'
+                      ? 'bg-white text-emerald-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <User className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Personal Chats</span>
+                  <User className="w-3 h-3 text-emerald-600" />
+                  <span>Personal</span>
                   {stats?.personal_count !== undefined && (
                     <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                      className={`text-[10px] px-1.5 rounded-full font-bold ${
                         chatScope === 'personal'
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-slate-200 text-slate-700'
@@ -292,17 +298,17 @@ export default function ConversationList({
                 <button
                   type="button"
                   onClick={() => setChatScope?.('team')}
-                  className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition ${
+                  className={`py-1 px-1.5 rounded-md flex items-center justify-center gap-1 transition ${
                     chatScope === 'team'
-                      ? 'bg-white text-blue-700 shadow-sm'
+                      ? 'bg-white text-blue-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Team Chats</span>
+                  <Users className="w-3 h-3 text-blue-600" />
+                  <span>Team</span>
                   {stats?.team_count !== undefined ? (
                     <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                      className={`text-[10px] px-1.5 rounded-full font-bold ${
                         chatScope === 'team'
                           ? 'bg-blue-100 text-blue-800'
                           : 'bg-slate-200 text-slate-700'
@@ -311,7 +317,7 @@ export default function ConversationList({
                       {stats.team_count}
                     </span>
                   ) : subordinates.length > 0 ? (
-                    <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-blue-100 text-blue-800">
+                    <span className="text-[10px] px-1.5 rounded-full font-bold bg-blue-100 text-blue-800">
                       {subordinates.length}
                     </span>
                   ) : null}
@@ -320,63 +326,62 @@ export default function ConversationList({
             )}
 
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
               <input
                 type="text"
                 placeholder={
                   allowPhoneSearch
-                    ? 'Search name, phone or company...'
-                    : 'Search name or company...'
+                    ? 'Search or start new chat'
+                    : 'Search name or company'
                 }
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
+                className="w-full pl-8 pr-3 py-1.5 bg-[#f0f2f5] border border-transparent focus:bg-white rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
               />
             </div>
 
             {/* Subordinate Filter Row (when in Team Chats) */}
             {chatScope === 'team' && subordinates.length > 0 && (
-              <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-xs">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-xs">
                 <button
                   type="button"
                   onClick={() => setSelectedSubordinate?.(null)}
-                  className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap transition text-[11px] ${
+                  className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap transition text-[10px] ${
                     selectedSubordinate === null
-                      ? 'bg-blue-600 text-white font-semibold shadow-sm'
+                      ? 'bg-blue-600 text-white font-semibold'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
-                  All Team ({subordinates.length})
+                  All ({subordinates.length})
                 </button>
                 {subordinates.map((sub) => (
                   <button
                     key={sub.id}
                     type="button"
                     onClick={() => setSelectedSubordinate?.(sub.id)}
-                    className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap transition text-[11px] flex items-center gap-1 ${
+                    className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap transition text-[10px] flex items-center gap-1 ${
                       selectedSubordinate === sub.id
-                        ? 'bg-blue-600 text-white font-semibold shadow-sm'
+                        ? 'bg-blue-600 text-white font-semibold'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
                     <span>{sub.name.split(' ')[0]}</span>
-                    <span className="text-[9px] opacity-75 font-normal">({sub.role})</span>
                   </button>
                 ))}
               </div>
             )}
 
-            {/* Filter Pills */}
-            <div className="flex items-center gap-1 overflow-x-auto pb-1 text-xs">
+            {/* Filter Pills - compact single line without untidy horizontal scrollbar */}
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-xs">
               {filterTabs.map((tab) => (
                 <button
                   key={tab.id}
                   onClick={() => setFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-full font-medium whitespace-nowrap transition text-[11px] ${
+                  className={`px-2.5 py-0.5 rounded-full font-medium whitespace-nowrap transition text-[11px] ${
                     filter === tab.id
                       ? chatScope === 'team'
-                        ? 'bg-blue-600 text-white font-semibold shadow-sm'
-                        : 'bg-emerald-600 text-white font-semibold shadow-sm'
+                        ? 'bg-blue-600 text-white font-semibold'
+                        : 'bg-emerald-600 text-white font-semibold'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
@@ -386,23 +391,23 @@ export default function ConversationList({
             </div>
           </div>
         ) : activePaneTab === 'contacts' ? (
-          <div className="py-3 space-y-2.5">
+          <div className="space-y-1.5">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
               <input
                 type="text"
                 placeholder={
                   allowPhoneSearch
-                    ? 'Search CRM contacts by name or phone...'
-                    : 'Search CRM contacts by name or company...'
+                    ? 'Search CRM contacts...'
+                    : 'Search name or company...'
                 }
                 value={contactSearch}
                 onChange={(e) => setContactSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
+                className="w-full pl-8 pr-3 py-1.5 bg-[#f0f2f5] border border-transparent focus:bg-white rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
               />
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-xs">
               {[
                 { id: 'all', label: 'All Contacts' },
                 { id: 'lead', label: 'Leads' },
@@ -413,7 +418,7 @@ export default function ConversationList({
                   onClick={() => setContactFilter(tab.id as any)}
                   className={`px-2.5 py-0.5 rounded-full font-medium whitespace-nowrap transition text-[11px] ${
                     contactFilter === tab.id
-                      ? 'bg-blue-600 text-white font-semibold shadow-sm'
+                      ? 'bg-blue-600 text-white font-semibold'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
@@ -423,15 +428,15 @@ export default function ConversationList({
             </div>
           </div>
         ) : (
-          <div className="py-3 space-y-2">
+          <div>
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
               <input
                 type="text"
                 placeholder="Search starred messages..."
                 value={starredSearch}
                 onChange={(e) => setStarredSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition"
+                className="w-full pl-8 pr-3 py-1.5 bg-[#f0f2f5] border border-transparent focus:bg-white rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 transition"
               />
             </div>
           </div>
@@ -440,7 +445,7 @@ export default function ConversationList({
 
       {/* 3. Pane Body */}
       {activePaneTab === 'chats' ? (
-        /* Conversation Stream */
+        /* Flat WhatsApp-style Conversation List (daywise dividers stay inside ChatWindow) */
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
           {conversations.length === 0 ? (
             <div className="p-8 text-center text-slate-400 text-xs">
@@ -452,30 +457,40 @@ export default function ConversationList({
                 ? 'No conversations currently assigned to you.'
                 : 'No WhatsApp conversations found.'}
             </div>
-          ) : (
-            conversations.map((conv) => {
+          ) : (() => {
+            const getConvTimestamp = (c: Conversation) =>
+              c.last_message_at || c.last_message?.created_at || null;
+            const sortedConvs = [...conversations].sort((a, b) => {
+              const ta = getConvTimestamp(a) ? new Date(getConvTimestamp(a)!).getTime() : 0;
+              const tb = getConvTimestamp(b) ? new Date(getConvTimestamp(b)!).getTime() : 0;
+              if (tb !== ta) return tb - ta;
+              return b.id - a.id;
+            });
+
+            return sortedConvs.map((conv) => {
               const isSelected = selectedId === conv.id;
               const window = conv.whatsapp_window;
+              const hasUnread = conv.unread_count > 0;
+              const convTs = getConvTimestamp(conv);
 
               return (
                 <div
                   key={conv.id}
                   onClick={() => onSelect(conv)}
-                  className={`p-3.5 cursor-pointer transition-all flex items-start gap-3 relative ${
+                  className={`px-3 py-2.5 cursor-pointer transition-colors flex items-center gap-2.5 relative ${
                     isSelected
-                      ? 'bg-emerald-50/70 border-l-4 border-emerald-500'
-                      : 'hover:bg-slate-50'
+                      ? 'bg-[#f0f2f5] border-l-[3px] border-emerald-500'
+                      : 'hover:bg-slate-50/90 border-l-[3px] border-transparent'
                   }`}
                 >
-                  {/* Contact Avatar with Lead Score Badge */}
+                  {/* Contact Avatar with compact Lead Score dot */}
                   <div className="relative shrink-0">
-                    <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 text-white font-bold flex items-center justify-center text-sm shadow-sm">
+                    <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 text-white font-bold flex items-center justify-center text-sm">
                       {conv.contact.name.charAt(0)}
                     </div>
-                    {/* Lead Score Indicator */}
                     <span
                       title={`Lead Score: ${conv.contact.lead_score}`}
-                      className={`absolute -bottom-1 -right-1 text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border border-white text-white ${
+                      className={`absolute -bottom-0.5 -right-0.5 text-[8px] font-bold px-1 leading-tight rounded-full border border-white text-white ${
                         conv.contact.lead_category === 'hot'
                           ? 'bg-rose-500'
                           : conv.contact.lead_category === 'warm'
@@ -487,106 +502,91 @@ export default function ConversationList({
                     </span>
                   </div>
 
-                  {/* Details */}
+                  {/* Compact WhatsApp-style Details */}
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-900 text-xs truncate">
+                    {/* Row 1: Name + WhatsApp Date/Time */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[#111b21] text-[13px] truncate">
                         {conv.contact.name}
                       </span>
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        {conv.last_message_at
-                          ? new Date(conv.last_message_at).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })
-                          : ''}
+                      <span
+                        title={formatWhatsAppFullDateTime(convTs)}
+                        className={`text-[10px] shrink-0 ${
+                          hasUnread ? 'text-emerald-600 font-semibold' : 'text-slate-400'
+                        }`}
+                      >
+                        {formatWhatsAppListTimestamp(convTs)}
                       </span>
                     </div>
 
-                    <div className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
-                      {conv.contact.company || (allowPhoneSearch ? conv.contact.phone : 'Protected')}
-                    </div>
-
-                    {/* Assigned Agent / Team or Unassigned Pill */}
-                    <div className="mt-1 flex items-center gap-1.5 text-[10px]">
-                      {chatScope === 'team' && conv.assigned_user ? (
-                        <span className="inline-flex items-center gap-1 text-blue-800 font-semibold bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full truncate max-w-full">
-                          <UserCheck className="w-2.5 h-2.5 text-blue-600 shrink-0" />
-                          <span className="font-bold text-blue-900 truncate">
-                            {conv.assigned_user.name}
-                          </span>
-                          {conv.assigned_user.role && (
-                            <span className="text-blue-700 bg-blue-100/90 px-1 rounded text-[9px] shrink-0 font-medium">
-                              {conv.assigned_user.role}
-                            </span>
-                          )}
-                        </span>
-                      ) : conv.assigned_user ? (
-                        <span className="inline-flex items-center gap-1 text-slate-600 font-medium bg-slate-100 px-2 py-0.5 rounded-full truncate max-w-full">
-                          <UserCheck className="w-2.5 h-2.5 text-slate-500 shrink-0" />
-                          <span className="font-semibold text-slate-800 truncate">
-                            {conv.assigned_user.name}
-                          </span>
-                          {conv.assigned_user.team && (
-                            <span className="text-emerald-700 font-bold bg-emerald-50 px-1 rounded text-[9px] shrink-0">
-                              {conv.assigned_user.team.name}
-                            </span>
-                          )}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-amber-800 font-bold bg-amber-100/90 px-2 py-0.5 rounded-full text-[9px]">
-                          <Users className="w-2.5 h-2.5 text-amber-700 shrink-0" />
-                          <span>Unassigned</span>
+                    {/* Row 2: Last message snippet + Unread count badge */}
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <p className="text-xs text-[#667781] truncate">
+                        {conv.last_message ? conv.last_message.body : 'No messages yet'}
+                      </p>
+                      {hasUnread && (
+                        <span className="bg-[#25D366] text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center shrink-0">
+                          {conv.unread_count}
                         </span>
                       )}
                     </div>
 
-                    {/* Last Message Snippet */}
-                    <p className="text-xs text-slate-600 truncate mt-1">
-                      {conv.last_message ? conv.last_message.body : 'No messages yet'}
-                    </p>
-
-                    {/* Badges: Tags, Tagged Agents & 24h Window Indicator */}
-                    <div className="mt-2 flex items-center justify-between gap-1">
-                      <div className="flex items-center gap-1 flex-wrap">
-                        {window.status === 'active' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                            <span>{window.time_remaining_formatted}</span>
+                    {/* Row 3: Compact metadata line (Assignee/Company + 24h Window + 1 Tag) */}
+                    <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px]">
+                      <div className="flex items-center gap-1 min-w-0 truncate text-slate-500">
+                        {chatScope === 'team' && conv.assigned_user ? (
+                          <span className="text-blue-700 font-medium truncate">
+                            {conv.assigned_user.name}
                           </span>
-                        ) : window.status === 'expiring_soon' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-full animate-pulse">
-                            <Clock className="w-2.5 h-2.5 text-amber-600" />
-                            <span>{window.time_remaining_formatted}</span>
+                        ) : conv.assigned_user ? (
+                          <span className="truncate">
+                            {conv.assigned_user.name.split(' ')[0]}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">
-                            <AlertCircle className="w-2.5 h-2.5 text-rose-600" />
-                            <span>Closed</span>
+                          <span className="text-amber-700 font-semibold shrink-0">
+                            Unassigned
                           </span>
                         )}
-
-                        {conv.contact.tags?.slice(0, 1).map((t) => (
-                          <span
-                            key={t.id}
-                            className="text-[9px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded"
-                          >
-                            {t.name}
-                          </span>
-                        ))}
+                        {(conv.contact.company || conv.contact.phone) && (
+                          <>
+                            <span className="text-slate-300">•</span>
+                            <span className="truncate text-slate-400">
+                              {conv.contact.company || (allowPhoneSearch ? conv.contact.phone : 'Protected')}
+                            </span>
+                          </>
+                        )}
+                        {conv.contact.tags?.[0] && (
+                          <>
+                            <span className="text-slate-300">•</span>
+                            <span className="text-[9px] font-medium text-slate-600 bg-slate-100 px-1 rounded shrink-0">
+                              {conv.contact.tags[0].name}
+                            </span>
+                          </>
+                        )}
                       </div>
 
-                      {conv.unread_count > 0 && (
-                        <span className="bg-emerald-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full shadow-sm">
-                          {conv.unread_count}
+                      {window.status === 'active' ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                          <span>{window.time_remaining_formatted}</span>
+                        </span>
+                      ) : window.status === 'expiring_soon' ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 shrink-0 animate-pulse">
+                          <Clock className="w-2.5 h-2.5 text-amber-600" />
+                          <span>{window.time_remaining_formatted}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-600 shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
+                          <span>Closed</span>
                         </span>
                       )}
                     </div>
                   </div>
                 </div>
               );
-            })
-          )}
+            });
+          })()}
         </div>
       ) : activePaneTab === 'contacts' ? (
         /* CRM Contacts Directory */
@@ -693,7 +693,7 @@ export default function ConversationList({
               <div
                 key={sm.id}
                 onClick={() => onSelectStarredMessage?.(sm)}
-                className="p-3.5 hover:bg-amber-50/40 cursor-pointer transition space-y-1.5 group"
+                className="p-3 hover:bg-amber-50/40 cursor-pointer transition space-y-1 group"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -723,15 +723,8 @@ export default function ConversationList({
                   <span className="truncate">
                     {sm.starred_by ? `Starred by ${sm.starred_by}` : 'Starred'}
                   </span>
-                  <span className="shrink-0">
-                    {new Date(sm.created_at).toLocaleDateString([], {
-                      month: 'short',
-                      day: 'numeric',
-                    })}{' '}
-                    {new Date(sm.created_at).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                  <span className="shrink-0" title={formatWhatsAppFullDateTime(sm.created_at)}>
+                    {formatWhatsAppListTimestamp(sm.created_at)}
                   </span>
                 </div>
               </div>

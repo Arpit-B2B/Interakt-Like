@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { api } from '@/lib/apiClient';
+import { User } from '@/lib/types';
 import { AlertTriangle, UserCheck, MessageSquare, ArrowRight, X, Loader2, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 
@@ -9,6 +10,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  assignableUsers?: User[];
 }
 
 interface DuplicateContactInfo {
@@ -19,12 +21,13 @@ interface DuplicateContactInfo {
   owner_name?: string;
 }
 
-export default function CreateContactModal({ isOpen, onClose, onSuccess }: Props) {
+export default function CreateContactModal({ isOpen, onClose, onSuccess, assignableUsers = [] }: Props) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [company, setCompany] = useState('');
   const [location, setLocation] = useState('');
+  const [ownerId, setOwnerId] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCheckingPhone, setIsCheckingPhone] = useState(false);
 
@@ -75,6 +78,7 @@ export default function CreateContactModal({ isOpen, onClose, onSuccess }: Props
     setEmail('');
     setCompany('');
     setLocation('');
+    setOwnerId('');
     setDuplicateWarning(null);
     setFormError(null);
     onClose();
@@ -95,6 +99,7 @@ export default function CreateContactModal({ isOpen, onClose, onSuccess }: Props
         email: email.trim() || null,
         company: company.trim() || null,
         location: location.trim() || null,
+        owner_id: ownerId ? Number(ownerId) : undefined,
         status: 'lead',
       });
       handleClose();
@@ -300,6 +305,26 @@ export default function CreateContactModal({ isOpen, onClose, onSuccess }: Props
               />
             </div>
           </div>
+
+          {assignableUsers.length > 0 && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Allot To Team Member (Optional)
+              </label>
+              <select
+                value={ownerId}
+                onChange={(e) => setOwnerId(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="">Assign to me (Creator)</option>
+                {assignableUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} ({u.team?.name || u.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-3">
             <button

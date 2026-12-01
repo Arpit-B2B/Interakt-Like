@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { User, Team, Role, PermissionItem } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
+import { isScopedDepartmentUser } from '@/lib/department';
 import {
   UserPlus,
   Shield,
@@ -34,10 +35,12 @@ interface Props {
 
 export default function TeamList({ members, onRefresh }: Props) {
   const { user } = useAuth();
+  const isScoped = isScopedDepartmentUser(user);
   const canManage =
-    user?.role === 'System Admin' ||
-    user?.permissions?.includes('manage_team') ||
-    user?.permissions?.includes('manage_roles');
+    !isScoped &&
+    (user?.role === 'System Admin' ||
+      user?.permissions?.includes('manage_team') ||
+      user?.permissions?.includes('manage_roles'));
 
   const [activeTab, setActiveTab] = useState<'members' | 'departments'>('members');
   const [teams, setTeams] = useState<Team[]>([]);
@@ -87,8 +90,10 @@ export default function TeamList({ members, onRefresh }: Props) {
 
   useEffect(() => {
     fetchTeams();
-    fetchRolesAndPerms();
-  }, []);
+    if (canManage) {
+      fetchRolesAndPerms();
+    }
+  }, [canManage]);
 
   const fetchTeams = async () => {
     setIsLoadingTeams(true);
@@ -384,7 +389,9 @@ export default function TeamList({ members, onRefresh }: Props) {
             )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Organize sales and support agents into structured departments with hierarchical team leaders.
+            {isScoped
+              ? 'View members in your department. Team structure and roles are managed by Admin.'
+              : 'Organize Sales, Purchase, and Admin users into structured departments with hierarchical team leaders.'}
           </p>
         </div>
 
@@ -400,7 +407,7 @@ export default function TeamList({ members, onRefresh }: Props) {
               }`}
             >
               <Users className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Members</span>
+              <span>{isScoped ? 'My Team Members' : 'Members'}</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-slate-200 text-slate-700">
                 {members.length}
               </span>
@@ -415,7 +422,7 @@ export default function TeamList({ members, onRefresh }: Props) {
               }`}
             >
               <Building2 className="w-3.5 h-3.5 text-blue-600" />
-              <span>Teams & Departments</span>
+              <span>{isScoped ? 'My Department' : 'Teams & Departments'}</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-slate-200 text-slate-700">
                 {teams.length}
               </span>

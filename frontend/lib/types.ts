@@ -12,6 +12,7 @@ export interface User {
   tenant_name?: string;
   team_id?: number | null;
   team?: { id: number; name: string; leader_id?: number | null } | null;
+  department_scope?: 'admin' | 'sales' | 'purchase';
   led_teams?: { id: number; name: string }[];
   is_admin?: boolean;
   is_line_manager?: boolean;
@@ -92,6 +93,7 @@ export interface Contact {
   id: number;
   tenant_id: number;
   owner_id?: number;
+  created_by?: number | null;
   name: string;
   phone: string;
   email?: string;
@@ -108,6 +110,7 @@ export interface Contact {
   tags?: Tag[];
   groups?: Array<{ id: number; name: string; color?: string }>;
   owner?: { id: number; name: string };
+  creator?: { id: number; name: string } | null;
   last_interaction_at?: string;
   deals?: Deal[];
   tasks?: Task[];
@@ -135,6 +138,8 @@ export interface MessageAttachment {
 export interface WhatsAppTemplate {
   id: number;
   tenant_id?: number;
+  created_by?: number | null;
+  creator?: { id: number; name: string } | null;
   name: string;
   category: 'marketing' | 'utility' | 'authentication';
   language: string;

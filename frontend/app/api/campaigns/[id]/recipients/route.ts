@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -24,12 +24,19 @@ export async function GET(
     const status = searchParams.get('status');
 
     const campaign = await queryOne<any>(
-      'SELECT id FROM campaigns WHERE id = ? AND tenant_id = ?',
+      'SELECT id, created_by FROM campaigns WHERE id = ? AND tenant_id = ?',
       [campaignId, user.tenant_id]
     );
 
     if (!campaign) {
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
+    }
+
+    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only view recipients for campaigns you created.' },
+        { status: 403 }
+      );
     }
 
     const whereClauses: string[] = ['cr.campaign_id = ?'];

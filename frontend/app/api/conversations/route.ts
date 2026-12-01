@@ -175,7 +175,7 @@ export async function GET(request: NextRequest) {
        LEFT JOIN users u ON c.assigned_user_id = u.id
        LEFT JOIN teams tm ON u.team_id = tm.id
        WHERE ${whereSql}
-       ORDER BY c.last_message_at DESC
+       ORDER BY c.last_message_at IS NULL ASC, COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
        LIMIT ? OFFSET ?`,
       [...whereParams, perPage, offset]
     );

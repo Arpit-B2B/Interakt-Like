@@ -11,9 +11,10 @@ interface AppLayoutProps {
   title?: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  compact?: boolean;
 }
 
-export default function AppLayout({ children, title, subtitle, actions }: AppLayoutProps) {
+export default function AppLayout({ children, title, subtitle, actions, compact = false }: AppLayoutProps) {
   const { user, isLoading } = useAuth();
   const router = useRouter();
 
@@ -35,9 +36,9 @@ export default function AppLayout({ children, title, subtitle, actions }: AppLay
   return (
     <div className="min-h-screen bg-slate-50 flex">
       <Sidebar />
-      <div className="flex-1 ml-64 flex flex-col min-w-0">
+      <div className="flex-1 ml-60 flex flex-col min-w-0">
         <Header title={title} subtitle={subtitle} actions={actions} />
-        <main className="flex-1 p-6 md:p-8 overflow-y-auto">
+        <main className={compact ? 'flex-1 p-2.5 md:p-3.5 overflow-hidden' : 'flex-1 p-5 md:p-6 overflow-y-auto'}>
           {children}
         </main>
       </div>

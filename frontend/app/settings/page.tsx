@@ -9,6 +9,7 @@ import SubscriptionSettings from '@/components/settings/SubscriptionSettings';
 import ProfileSettings from '@/components/settings/ProfileSettings';
 import CrmIntegrationSettings from '@/components/settings/CrmIntegrationSettings';
 import { useAuth } from '@/context/AuthContext';
+import { isScopedDepartmentUser } from '@/lib/department';
 import {
   Building2,
   Smartphone,
@@ -22,10 +23,14 @@ import {
 
 export default function SettingsPage() {
   const { user } = useAuth();
-  const role = user?.role || 'Sales Exec';
+  const isScoped = isScopedDepartmentUser(user);
 
-  const canManageSettings = user?.role === 'System Admin' || user?.permissions?.includes('manage_settings');
-  const canManageRoles = user?.role === 'System Admin' || user?.permissions?.includes('manage_roles');
+  const canManageSettings =
+    !isScoped &&
+    (user?.role === 'System Admin' || user?.permissions?.includes('manage_settings'));
+  const canManageRoles =
+    !isScoped &&
+    (user?.role === 'System Admin' || user?.permissions?.includes('manage_roles'));
 
   // Define full tab catalog based on dynamic permissions
   const allTabs = [
@@ -105,8 +110,8 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {/* Navigation Tabs (Only rendered when there are multiple tabs) */}
-        {allowedTabs.length > 1 && (
+        {/* Navigation Tabs */}
+        {allowedTabs.length > 0 && (
           <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-px">
             {allowedTabs.map((tab) => {
               const Icon = tab.icon;

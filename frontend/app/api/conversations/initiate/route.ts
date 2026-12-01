@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, userCanAccessContact } from '@/lib/server/auth';
 import { queryOne, execute, toIsoString } from '@/lib/server/db';
 import { getWindowDetails } from '@/lib/server/whatsapp';
 
@@ -25,6 +25,13 @@ export async function POST(request: Request) {
 
     if (!contact) {
       return NextResponse.json({ message: 'Contact not found.' }, { status: 404 });
+    }
+
+    if (!(await userCanAccessContact(user, contact.id))) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only message contacts you created or were allotted.' },
+        { status: 403 }
+      );
     }
 
     let conversation = await queryOne<any>(

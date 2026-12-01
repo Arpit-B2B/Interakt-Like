@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, isLineManager, isSystemAdmin, getSubordinates } from '@/lib/server/auth';
+import {
+  requireAuth,
+  isLineManager,
+  isSystemAdmin,
+  getSubordinates,
+  getUserDepartmentScope,
+} from '@/lib/server/auth';
 import { toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -16,6 +22,7 @@ export async function GET(request: Request) {
     const adminUser = isSystemAdmin(user);
     const lineManager = await isLineManager(user);
     const subordinates = lineManager ? await getSubordinates(user) : [];
+    const departmentScope = getUserDepartmentScope(user);
 
     return NextResponse.json({
       user: {
@@ -30,6 +37,7 @@ export async function GET(request: Request) {
         tenant_id: user.tenant_id,
         team_id: user.team_id,
         team: user.team,
+        department_scope: departmentScope,
         is_admin: adminUser,
         is_line_manager: lineManager,
         subordinates: subordinates,

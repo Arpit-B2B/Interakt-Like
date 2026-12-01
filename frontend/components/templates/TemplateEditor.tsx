@@ -1073,11 +1073,11 @@ export default function TemplateEditor({ mode, templateId }: Props) {
               <div className="bg-[#075E54] text-white px-4 py-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-900 font-bold text-xs flex items-center justify-center">
-                    AB
+                    BE
                   </div>
                   <div>
                     <div className="flex items-center gap-1">
-                      <span className="font-bold text-xs leading-none">ABC Tech</span>
+                      <span className="font-bold text-xs leading-none">B2B Exports LLC</span>
                       <span className="w-3 h-3 rounded-full bg-emerald-400 text-white flex items-center justify-center text-[8px] font-bold">
                         ✓
                       </span>

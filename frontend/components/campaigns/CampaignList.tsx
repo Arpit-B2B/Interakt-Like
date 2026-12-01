@@ -280,10 +280,15 @@ export default function CampaignList({
                             <Clock className="w-3 h-3" />
                             <span>Scheduled</span>
                           </span>
-                        ) : c.status === 'failed' ? (
+                        ) : c.status === 'processing' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                            <Send className="w-3 h-3" />
+                            <span>Sending...</span>
+                          </span>
+                        ) : c.status === 'cancelled' || c.status === 'failed' ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
                             <AlertCircle className="w-3 h-3" />
-                            <span>Failed</span>
+                            <span className="capitalize">{c.status}</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
@@ -398,10 +403,15 @@ export default function CampaignList({
                         <Clock className="w-3 h-3" />
                         <span>Scheduled</span>
                       </span>
-                    ) : c.status === 'failed' ? (
+                    ) : c.status === 'processing' ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 shrink-0">
+                        <Send className="w-3 h-3" />
+                        <span>Sending...</span>
+                      </span>
+                    ) : c.status === 'cancelled' || c.status === 'failed' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 shrink-0">
                         <AlertCircle className="w-3 h-3" />
-                        <span>Failed</span>
+                        <span className="capitalize">{c.status}</span>
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 shrink-0">

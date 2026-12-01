@@ -4,6 +4,8 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { WhatsAppTemplate } from '@/lib/types';
 import { api } from '@/lib/apiClient';
+import { useAuth } from '@/context/AuthContext';
+import { isScopedDepartmentUser } from '@/lib/department';
 import {
   FileCode,
   Plus,
@@ -15,9 +17,13 @@ import {
   Send,
   Trash2,
   Edit3,
+  Info,
+  UserCheck,
 } from 'lucide-react';
 
 export default function TemplateList() {
+  const { user } = useAuth();
+  const isScoped = isScopedDepartmentUser(user);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -146,21 +152,25 @@ export default function TemplateList() {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Create and manage approved HSM message templates for initiating contact and re-opening 24-hour service windows.
+            {isScoped
+              ? 'Create and manage your own WhatsApp templates. You can only view and use templates created by you.'
+              : 'Create and manage approved HSM message templates for initiating contact and re-opening 24-hour service windows.'}
           </p>
         </div>
 
         {/* Dedicated Actions */}
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleSyncAllFromMeta}
-            disabled={isSyncingAll}
-            className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-200 shadow-xs"
-          >
-            <RefreshCw className={`w-4 h-4 ${isSyncingAll ? 'animate-spin text-emerald-600' : 'text-slate-600'}`} />
-            <span>{isSyncingAll ? 'Syncing with Meta...' : 'Sync with Meta'}</span>
-          </button>
+          {!isScoped && (
+            <button
+              type="button"
+              onClick={handleSyncAllFromMeta}
+              disabled={isSyncingAll}
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-200 shadow-xs"
+            >
+              <RefreshCw className={`w-4 h-4 ${isSyncingAll ? 'animate-spin text-emerald-600' : 'text-slate-600'}`} />
+              <span>{isSyncingAll ? 'Syncing with Meta...' : 'Sync with Meta'}</span>
+            </button>
+          )}
 
           <Link
             href="/templates/new"
@@ -171,6 +181,15 @@ export default function TemplateList() {
           </Link>
         </div>
       </div>
+
+      {isScoped && (
+        <div className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 flex items-center gap-2">
+          <Info className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>
+            Showing only WhatsApp templates created by you. Templates created by other users or departments are hidden.
+          </span>
+        </div>
+      )}
 
       {/* Search & Category Filter Pills */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -220,15 +239,17 @@ export default function TemplateList() {
             Create your first message template to broadcast updates or engage clients whose 24h window has closed.
           </p>
           <div className="flex items-center justify-center gap-2 mt-4">
-            <button
-              type="button"
-              onClick={handleSyncAllFromMeta}
-              disabled={isSyncingAll}
-              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 border border-slate-200 shadow-xs"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAll ? 'animate-spin text-emerald-600' : 'text-slate-600'}`} />
-              <span>{isSyncingAll ? 'Syncing...' : 'Sync with Meta'}</span>
-            </button>
+            {!isScoped && (
+              <button
+                type="button"
+                onClick={handleSyncAllFromMeta}
+                disabled={isSyncingAll}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 border border-slate-200 shadow-xs"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAll ? 'animate-spin text-emerald-600' : 'text-slate-600'}`} />
+                <span>{isSyncingAll ? 'Syncing...' : 'Sync with Meta'}</span>
+              </button>
+            )}
             <Link
               href="/templates/new"
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 shadow-sm"
@@ -281,6 +302,12 @@ export default function TemplateList() {
                         {tpl.meta_template_id && (
                           <span className="text-[9px] font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                             Meta ID: {tpl.meta_template_id}
+                          </span>
+                        )}
+                        {!isScoped && tpl.creator && (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                            <UserCheck className="w-2.5 h-2.5 text-slate-500" />
+                            <span>{tpl.creator.name}</span>
                           </span>
                         )}
                       </div>

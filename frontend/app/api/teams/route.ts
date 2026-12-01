@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { ensureDefaultDepartments, resolveUserDepartmentId } from '@/lib/server/departments';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -12,13 +13,16 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
+    await ensureDefaultDepartments(user.tenant_id);
+    const scopedUser = isDepartmentScopedUser(user);
+    const deptTeamId = scopedUser ? await resolveUserDepartmentId(user) : null;
 
     const teams = await query<any>(
       `SELECT t.*, u.id as leader_id, u.name as leader_name, u.email as leader_email, u.avatar as leader_avatar, u.role as leader_role
        FROM teams t
        LEFT JOIN users u ON t.leader_id = u.id
-       WHERE t.tenant_id = ?`,
-      [user.tenant_id]
+       WHERE t.tenant_id = ? ${scopedUser ? (deptTeamId ? 'AND t.id = ?' : 'AND 1=0') : ''}`,
+      scopedUser && deptTeamId ? [user.tenant_id, deptTeamId] : [user.tenant_id]
     );
 
     const teamIds = teams.map((t) => t.id);
@@ -71,9 +75,9 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (!hasPermission(user, 'manage_team')) {
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_team')) {
       return NextResponse.json(
-        { message: 'Unauthorized: Only users with manage_team permission can create teams.' },
+        { message: 'Unauthorized: Only Admin users with manage_team permission can create teams.' },
         { status: 403 }
       );
     }

@@ -1,8 +1,28 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson } from '@/lib/server/db';
+import { encryptSecret, decryptSecret, maskSecret } from '@/lib/server/crypto';
 
 export const dynamic = 'force-dynamic';
+
+function buildSafeCrmConfig(crmSettings: Record<string, any>) {
+  const plaintextKey = decryptSecret(crmSettings.api_key);
+  const hasApiKey = Boolean(plaintextKey);
+
+  return {
+    enabled: Boolean(crmSettings.enabled),
+    crm_name: crmSettings.crm_name || '',
+    api_url: crmSettings.api_url || '',
+    api_key: '',
+    has_api_key: hasApiKey,
+    masked_api_key: hasApiKey ? maskSecret(plaintextKey) : null,
+    tenant_id: crmSettings.tenant_id || '',
+    auto_sync: Boolean(crmSettings.auto_sync),
+    last_sync_at: crmSettings.last_sync_at || null,
+    last_sync_status: crmSettings.last_sync_status || null,
+    synced_contacts_count: Number(crmSettings.synced_contacts_count) || 0,
+  };
+}
 
 export async function GET(request: Request) {
   try {
@@ -12,31 +32,28 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+      return NextResponse.json(
+        { message: 'Unauthorized. CRM integration settings are restricted to Admin users.' },
+        { status: 403 }
+      );
+    }
 
     const tenant = await queryOne<any>('SELECT settings FROM tenants WHERE id = ?', [user.tenant_id]);
     const settings = parseJson<Record<string, any>>(tenant?.settings, {});
-    const crmSettings = settings.crm_integration || {};
+    const safeConfig = buildSafeCrmConfig(settings.crm_integration || {});
 
-    const defaultConfig = {
-      enabled: false,
-      crm_name: 'DealSync / Custom CRM',
-      api_url: 'http://192.168.10.113:3000/api/leads',
-      api_key: 'ds_live_c430febf4e7b16705f5ee27055f7530cb8f10830e7f36030',
-      tenant_id: 'tenant-acme-corp',
-      auto_sync: false,
-      last_sync_at: null,
-      last_sync_status: null,
-      synced_contacts_count: 0,
-    };
-
-    return NextResponse.json({ ...defaultConfig, ...crmSettings });
+    return NextResponse.json({
+      ...safeConfig,
+      config: safeConfig,
+    });
   } catch (error: any) {
     console.error('CRM config get error:', error);
     return NextResponse.json({ message: error.message || 'Server error' }, { status: 500 });
   }
 }
 
-export async function POST(request: Request) {
+async function handleSaveCrmSettings(request: Request) {
   try {
     const authOrResponse = await requireAuth(request);
     if (authOrResponse instanceof NextResponse) {
@@ -44,7 +61,7 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (user.role !== 'tenant_admin' && !hasPermission(user, 'manage_settings')) {
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
       return NextResponse.json(
         { message: 'Unauthorized. Admin permission required.' },
         { status: 403 }
@@ -54,23 +71,48 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { enabled, crm_name, api_url, api_key, tenant_id: externalTenant, auto_sync } = body;
 
-    if (!api_url || !api_key || !externalTenant) {
+    const cleanUrl = typeof api_url === 'string' ? api_url.trim() : '';
+    const cleanExternalTenant = typeof externalTenant === 'string' ? externalTenant.trim() : '';
+    const incomingKey = typeof api_key === 'string' ? api_key.trim() : '';
+
+    if (!cleanUrl) {
       return NextResponse.json(
-        { errors: { api_url: ['API URL, API Key, and Tenant ID are required.'] } },
+        { message: 'External CRM API URL is required.', errors: { api_url: ['API URL is required.'] } },
+        { status: 422 }
+      );
+    }
+
+    try {
+      const parsed = new URL(cleanUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol)) {
+        throw new Error('Unsupported protocol');
+      }
+    } catch {
+      return NextResponse.json(
+        { message: 'Please enter a valid HTTP or HTTPS API URL.' },
         { status: 422 }
       );
     }
 
     const tenant = await queryOne<any>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
     const currentSettings = parseJson<Record<string, any>>(tenant?.settings, {});
+    const existingCrm = currentSettings.crm_integration || {};
+
+    const plaintextKey = incomingKey || decryptSecret(existingCrm.api_key);
+    if (!plaintextKey) {
+      return NextResponse.json(
+        { message: 'CRM API Key is required.', errors: { api_key: ['API Key is required.'] } },
+        { status: 422 }
+      );
+    }
 
     const crmSettings = {
-      ...(currentSettings.crm_integration || {}),
+      ...existingCrm,
       enabled: Boolean(enabled),
-      crm_name: crm_name || 'DealSync / Custom CRM',
-      api_url,
-      api_key,
-      tenant_id: externalTenant,
+      crm_name: typeof crm_name === 'string' && crm_name.trim() ? crm_name.trim() : 'Custom CRM',
+      api_url: cleanUrl,
+      api_key: encryptSecret(plaintextKey),
+      tenant_id: cleanExternalTenant,
       auto_sync: Boolean(auto_sync),
     };
 
@@ -83,12 +125,23 @@ export async function POST(request: Request) {
       user.tenant_id,
     ]);
 
+    const safeConfig = buildSafeCrmConfig(crmSettings);
+
     return NextResponse.json({
       message: 'CRM integration credentials saved successfully',
-      data: crmSettings,
+      data: safeConfig,
+      config: safeConfig,
     });
   } catch (error: any) {
     console.error('CRM config update error:', error);
     return NextResponse.json({ message: error.message || 'Server error' }, { status: 500 });
   }
+}
+
+export async function POST(request: Request) {
+  return handleSaveCrmSettings(request);
+}
+
+export async function PUT(request: Request) {
+  return handleSaveCrmSettings(request);
 }

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute } from '@/lib/server/db';
 
 export async function POST(
@@ -13,6 +13,12 @@ export async function POST(
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_team')) {
+      return NextResponse.json(
+        { message: 'Unauthorized: You do not have permission to edit team members.' },
+        { status: 403 }
+      );
+    }
     const teamId = Number(params.id);
     const body = await request.json();
     const { user_id } = body;

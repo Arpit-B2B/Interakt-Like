@@ -213,7 +213,7 @@ export async function getAuthContext(request: Request | NextRequest): Promise<Au
     } else if (userRow.role === 'manager' || userRow.role === 'Sales LM' || userRow.role === 'Purchase LM' || userRow.role === 'Operations Head') {
       permissions = ['view_all_chats', 'manage_contacts', 'manage_deals', 'send_templates', 'view_reports'];
     } else {
-      permissions = ['manage_contacts', 'manage_deals'];
+      permissions = ['manage_contacts', 'manage_deals', 'send_templates'];
     }
   }
 
@@ -535,4 +535,92 @@ export async function userCanAccessConversation(
   }
 
   return false;
+}
+
+export type DepartmentScope = 'admin' | 'sales' | 'purchase';
+
+/**
+ * Classifies a workspace user into Admin, Sales, or Purchase department scope.
+ * Sales & Purchase users are scoped in contacts, templates, team, and settings views.
+ */
+export function getUserDepartmentScope(user: Pick<AuthenticatedUser, 'role' | 'team'>): DepartmentScope {
+  const roleName = user.role || '';
+  if (roleName === 'System Admin' || roleName === 'tenant_admin' || roleName === 'super_admin') {
+    return 'admin';
+  }
+
+  const roleLower = roleName.toLowerCase();
+  const teamLower = (user.team?.name || '').toLowerCase();
+
+  if (roleLower.includes('sales') || teamLower === 'sales') {
+    return 'sales';
+  }
+  if (roleLower.includes('purchase') || teamLower === 'purchase') {
+    return 'purchase';
+  }
+  if (roleLower === 'operations head' || teamLower === 'admin') {
+    return 'admin';
+  }
+
+  return 'sales';
+}
+
+export function isDepartmentScopedUser(user: Pick<AuthenticatedUser, 'role' | 'team'>): boolean {
+  return getUserDepartmentScope(user) !== 'admin';
+}
+
+/**
+ * Returns a parameterized SQL predicate restricting contacts to those created by
+ * or allotted to the user (owner_id or assigned/shared inbox conversation) when scoped.
+ */
+export function buildContactVisibilityCondition(
+  user: Pick<AuthenticatedUser, 'id' | 'role' | 'team'>,
+  alias = 'c'
+): { sql: string; params: any[] } {
+  if (!isDepartmentScopedUser(user)) {
+    return { sql: '1=1', params: [] };
+  }
+
+  return {
+    sql: `(
+      ${alias}.created_by = ?
+      OR ${alias}.owner_id = ?
+      OR EXISTS (
+        SELECT 1 FROM conversations cv
+        WHERE cv.contact_id = ${alias}.id
+          AND cv.tenant_id = ${alias}.tenant_id
+          AND (
+            cv.assigned_user_id = ?
+            OR EXISTS (
+              SELECT 1 FROM conversation_user cu
+              WHERE cu.conversation_id = cv.id AND cu.user_id = ?
+            )
+          )
+      )
+    )`,
+    params: [user.id, user.id, user.id, user.id],
+  };
+}
+
+/**
+ * Checks whether the authenticated user can view/access a specific contact record.
+ */
+export async function userCanAccessContact(
+  user: AuthenticatedUser,
+  contactId: number
+): Promise<boolean> {
+  if (!isDepartmentScopedUser(user)) {
+    const row = await queryOne(
+      'SELECT id FROM contacts WHERE id = ? AND tenant_id = ? LIMIT 1',
+      [contactId, user.tenant_id]
+    );
+    return Boolean(row);
+  }
+
+  const vis = buildContactVisibilityCondition(user, 'c');
+  const row = await queryOne(
+    `SELECT c.id FROM contacts c WHERE c.id = ? AND c.tenant_id = ? AND ${vis.sql} LIMIT 1`,
+    [contactId, user.tenant_id, ...vis.params]
+  );
+  return Boolean(row);
 }

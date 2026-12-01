@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute } from '@/lib/server/db';
 
 export async function PUT(
@@ -13,13 +13,7 @@ export async function PUT(
     }
 
     const { user } = authOrResponse;
-    if (!hasPermission(user, 'manage_team')) {
-      return NextResponse.json(
-        { message: 'Unauthorized: You do not have permission to manage teams.' },
-        { status: 403 }
-      );
-    }
-    if (!hasPermission(user, 'manage_team')) {
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_team')) {
       return NextResponse.json(
         { message: 'Unauthorized: You do not have permission to manage teams.' },
         { status: 403 }
@@ -122,7 +116,7 @@ export async function DELETE(
     }
 
     const { user } = authOrResponse;
-    if (!hasPermission(user, 'manage_team')) {
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_team')) {
       return NextResponse.json(
         { message: 'Unauthorized: You do not have permission to manage teams.' },
         { status: 403 }

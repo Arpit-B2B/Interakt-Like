@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 
 export async function GET(
@@ -25,6 +25,13 @@ export async function GET(
 
     if (!campaign) {
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
+    }
+
+    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only view campaigns that you created.' },
+        { status: 403 }
+      );
     }
 
     const templateParams = parseJson(campaign.template_params, {});
@@ -109,12 +116,19 @@ export async function DELETE(
     const campaignId = Number(params.id);
 
     const campaign = await queryOne<any>(
-      'SELECT id, name FROM campaigns WHERE id = ? AND tenant_id = ?',
+      'SELECT id, name, created_by FROM campaigns WHERE id = ? AND tenant_id = ?',
       [campaignId, user.tenant_id]
     );
 
     if (!campaign) {
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
+    }
+
+    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only delete campaigns that you created.' },
+        { status: 403 }
+      );
     }
 
     await execute('DELETE FROM campaign_recipients WHERE campaign_id = ?', [campaignId]);

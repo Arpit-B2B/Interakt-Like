@@ -204,10 +204,11 @@ export default function InboxPage() {
 
   return (
     <AppLayout
-      title="Shared WhatsApp Inbox"
-      subtitle="3-Pane Workspace: Customer List, Active Chat Window, and Customer 360 CRM Panel"
+      title="WhatsApp Inbox"
+      subtitle="Real-time customer chats, 24-hour service window & CRM pipeline"
+      compact
     >
-      <div className="h-[calc(100vh-8.5rem)] bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden flex">
+      <div className="h-[calc(100vh-5.25rem)] bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden flex">
         {/* Left Pane: Conversation List */}
         <ConversationList
           conversations={conversations}

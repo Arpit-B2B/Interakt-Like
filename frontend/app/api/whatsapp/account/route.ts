@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, toIsoString } from '@/lib/server/db';
+import { decryptSecret, maskSecret } from '@/lib/server/crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,12 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+      return NextResponse.json(
+        { message: 'Unauthorized. WhatsApp Cloud settings are restricted to Admin users.' },
+        { status: 403 }
+      );
+    }
 
     const account = await queryOne<any>(
       'SELECT * FROM whatsapp_accounts WHERE tenant_id = ? LIMIT 1',
@@ -22,6 +29,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ connected: false, account: null });
     }
 
+    const plaintextToken = decryptSecret(account.encrypted_access_token);
+    const hasToken = Boolean(plaintextToken && plaintextToken !== 'sample_token');
+
     return NextResponse.json({
       connected: account.status === 'connected',
       account: {
@@ -30,10 +40,8 @@ export async function GET(request: Request) {
         whatsapp_business_account_id: account.whatsapp_business_account_id,
         display_phone_number: account.display_phone_number,
         status: account.status,
-        has_token: Boolean(account.encrypted_access_token && account.encrypted_access_token !== 'sample_token'),
-        masked_token: account.encrypted_access_token && account.encrypted_access_token !== 'sample_token'
-          ? `${account.encrypted_access_token.slice(0, 8)}...${account.encrypted_access_token.slice(-6)}`
-          : null,
+        has_token: hasToken,
+        masked_token: hasToken ? maskSecret(plaintextToken) : null,
         webhook_verify_token: account.webhook_verify_token || 'waba_webhook_secret_token',
         connected_at: toIsoString(account.connected_at),
       },

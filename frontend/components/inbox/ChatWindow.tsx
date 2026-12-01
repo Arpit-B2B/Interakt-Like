@@ -31,6 +31,12 @@ import {
   Star,
 } from 'lucide-react';
 import { api } from '@/lib/apiClient';
+import { useAuth } from '@/context/AuthContext';
+import {
+  formatWhatsAppFullDateTime,
+  formatWhatsAppTime,
+  groupItemsByLocalDay,
+} from '@/lib/dateFormat';
 import AssignAgentModal from '@/components/inbox/AssignAgentModal';
 import SendTemplateModal from '@/components/inbox/SendTemplateModal';
 import MessageInfoModal from '@/components/inbox/MessageInfoModal';
@@ -68,6 +74,7 @@ export default function ChatWindow({
   scrollToMessageId = null,
   onScrolledToMessage,
 }: Props) {
+  const { tenant } = useAuth();
   const [activeTab, setActiveTab] = useState<'message' | 'note'>('message');
   const [inputText, setInputText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -207,14 +214,23 @@ export default function ChatWindow({
 
   if (!conversation) {
     return (
-      <div className="flex-1 bg-slate-50 flex flex-col items-center justify-center p-8 text-center text-slate-400 select-none">
-        <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 mb-4 shadow-sm">
-          <MessageSquare className="w-8 h-8" />
+      <div className="flex-1 whatsapp-wallpaper flex flex-col items-center justify-between p-8 text-center select-none border-b-[6px] border-[#00a884]">
+        <div />
+        <div className="max-w-md flex flex-col items-center">
+          <div className="w-16 h-16 rounded-full bg-white/90 border border-slate-200/80 flex items-center justify-center text-[#00a884] mb-4 shadow-sm">
+            <MessageSquare className="w-7 h-7" />
+          </div>
+          <h3 className="text-xl font-semibold text-[#41525d] tracking-tight">
+            {tenant?.name || 'B2B Exports LLC'}
+          </h3>
+          <p className="text-xs text-[#667781] mt-2 leading-relaxed max-w-sm">
+            Select a conversation from the left panel to read real-time WhatsApp messages, reply within the 24-hour window, or send approved templates.
+          </p>
         </div>
-        <h3 className="text-base font-bold text-slate-800">Select a Conversation</h3>
-        <p className="text-xs text-slate-500 max-w-sm mt-1.5 leading-relaxed">
-          Choose a chat from the left panel to review real-time messages, customer profile, 24-hour WhatsApp service window, and linked CRM deals.
-        </p>
+        <div className="flex items-center gap-1.5 text-[11px] text-[#667781]">
+          <Lock className="w-3 h-3" />
+          <span>Meta WhatsApp Cloud API · 24h Window &amp; CRM Sync Active</span>
+        </div>
       </div>
     );
   }
@@ -303,39 +319,49 @@ export default function ChatWindow({
   const visibleMessages = showStarredOnly
     ? messages.filter((m) => Boolean(m.metadata?.is_starred) && !Boolean(m.metadata?.is_deleted))
     : messages;
+  const sortedVisibleMessages = [...visibleMessages].sort((a, b) => {
+    const ta = new Date(a.created_at).getTime() || 0;
+    const tb = new Date(b.created_at).getTime() || 0;
+    if (ta !== tb) return ta - tb;
+    return a.id - b.id;
+  });
+  const messageDayGroups = groupItemsByLocalDay(sortedVisibleMessages, (m) => m.created_at, 'Earlier');
 
   return (
-    <div className="flex-1 bg-slate-100 flex flex-col h-full min-w-0 overflow-hidden">
-      {/* 1. Header: Flexible & Clean */}
-      <div className="min-h-[4rem] h-auto py-2.5 px-4 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+    <div className="flex-1 whatsapp-wallpaper flex flex-col h-full min-w-0 overflow-hidden">
+      {/* 1. Compact WhatsApp Header */}
+      <div className="min-h-[3.25rem] h-auto py-1.5 px-3.5 bg-[#f0f2f5] border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
         {/* Contact info group */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[60%] sm:max-w-none">
-          <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 text-white font-bold flex items-center justify-center text-sm shadow-sm shrink-0">
+          <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 text-white font-bold flex items-center justify-center text-sm shrink-0">
             {conversation.contact.name.charAt(0)}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-bold text-slate-900 text-sm truncate">
+              <span className="font-semibold text-[#111b21] text-[13px] truncate">
                 {conversation.contact.name}
               </span>
-              <span className="text-[11px] text-slate-500 font-mono shrink-0 hidden sm:inline">
-                ({conversation.contact.phone})
+              <span className="text-[11px] text-[#667781] font-mono shrink-0 hidden sm:inline">
+                {conversation.contact.phone}
               </span>
               {conversation.contact.opt_in_status === 'opted_out' && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
+                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
                   Opted Out
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate mt-0.5">
-              <span className="truncate">{conversation.contact.company || 'Direct Inbound'}</span>
+            <div className="flex items-center gap-1.5 text-[11px] text-[#667781] truncate">
+              <span className="truncate">{conversation.contact.company || 'WhatsApp Contact'}</span>
               <span className="text-slate-300">•</span>
               <span className="truncate shrink-0">
-                Assigned:{' '}
-                <strong className={assignedUser ? 'text-slate-800' : 'text-amber-600 font-bold'}>
-                  {assignedUser ? `${assignedUser.name}${assignedUser.team ? ` (${assignedUser.team.name})` : ''}` : 'Unassigned (Admin Queue)'}
-                </strong>
+                {assignedUser ? (
+                  <strong className="text-slate-700 font-medium">
+                    {assignedUser.name}{assignedUser.team ? ` (${assignedUser.team.name})` : ''}
+                  </strong>
+                ) : (
+                  <span className="text-amber-700 font-semibold">Unassigned</span>
+                )}
               </span>
             </div>
           </div>
@@ -343,55 +369,50 @@ export default function ChatWindow({
 
         {/* Action Controls */}
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          {/* Assign / Reassign Button */}
           <button
             onClick={() => setIsAssignModalOpen(true)}
-            className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 rounded-lg text-xs font-semibold transition flex items-center gap-1 shadow-xs"
+            className="h-7 px-2 bg-white hover:bg-slate-50 text-blue-700 border border-slate-200/90 rounded-lg text-[11px] font-semibold transition flex items-center gap-1"
             title="Assign or route conversation"
           >
             <UserCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span className="hidden sm:inline">Assign</span>
           </button>
 
-          {/* Status Select */}
           <select
             value={conversation.status}
             onChange={(e) => onStatusChange(e.target.value)}
-            className="px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none"
+            className="h-7 px-2 bg-white border border-slate-200/90 rounded-lg text-[11px] font-semibold text-slate-700 focus:outline-none"
           >
-            <option value="open">🟢 Open</option>
-            <option value="pending">🟡 Pending</option>
-            <option value="closed">⚪ Closed</option>
+            <option value="open">Open</option>
+            <option value="pending">Pending</option>
+            <option value="closed">Closed</option>
           </select>
 
-          {/* Create Deal Button */}
           <button
             onClick={onOpenDealModal}
-            className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition flex items-center gap-1"
+            className="h-7 px-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 rounded-lg text-[11px] font-semibold transition flex items-center gap-1"
             title="Create Deal"
           >
             <PlusCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span className="hidden md:inline">Deal</span>
           </button>
 
-          {/* Follow-Up Task Button */}
           <button
             onClick={onOpenTaskModal}
-            className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition flex items-center gap-1"
+            className="h-7 px-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 rounded-lg text-[11px] font-semibold transition flex items-center gap-1"
             title="Schedule Follow-up"
           >
             <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span className="hidden md:inline">Task</span>
           </button>
 
-          {/* Starred Messages Filter Toggle */}
           <button
             type="button"
             onClick={() => setShowStarredOnly((prev) => !prev)}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1 border ${
+            className={`h-7 px-2 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 border ${
               showStarredOnly
-                ? 'bg-amber-50 text-amber-700 border-amber-300 shadow-xs'
-                : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                ? 'bg-amber-50 text-amber-700 border-amber-300'
+                : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
             }`}
             title={showStarredOnly ? 'Show all messages' : 'Show starred messages in this chat'}
           >
@@ -404,20 +425,19 @@ export default function ChatWindow({
             />
             <span className="hidden lg:inline">Starred</span>
             {starredMessagesCount > 0 && (
-              <span className="text-[10px] font-bold px-1.5 rounded-full bg-amber-100 text-amber-800">
+              <span className="text-[10px] font-bold px-1 rounded-full bg-amber-100 text-amber-800">
                 {starredMessagesCount}
               </span>
             )}
           </button>
 
-          {/* Customer 360 Panel Toggle Button */}
           {onToggleCustomerPanel && (
             <button
               onClick={onToggleCustomerPanel}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1 border ${
+              className={`h-7 px-2 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 border ${
                 showCustomerPanel
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                  : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
               }`}
               title={showCustomerPanel ? 'Hide Contact Details' : 'Show Contact Details'}
             >
@@ -432,49 +452,48 @@ export default function ChatWindow({
         </div>
       </div>
 
-      {/* 2. Signature 24-Hour WhatsApp Service Window Banner */}
-      <div className="shrink-0 px-4 py-2 border-b transition-colors bg-white">
+      {/* 2. Slim 24-Hour WhatsApp Service Window Strip */}
+      <div className="shrink-0">
         {waWindow.status === 'active' ? (
-          <div className="w-full bg-emerald-50/90 border border-emerald-200 text-emerald-800 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
-              <span className="font-bold shrink-0">🟢 Window Active:</span>
+          <div className="px-3.5 py-1 bg-emerald-50/95 border-b border-emerald-200/70 text-emerald-800 flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+              <span className="font-semibold">24h Window Active</span>
               <span className="text-emerald-700 truncate">
-                Expires in <strong>{waWindow.time_remaining_formatted}</strong>
+                · Expires in <strong>{waWindow.time_remaining_formatted}</strong>
               </span>
             </div>
-            <span className="text-[10px] text-emerald-600 font-semibold shrink-0 hidden sm:inline">
-              Free-form reply & attachments allowed
+            <span className="text-[10px] text-emerald-600 font-medium shrink-0 hidden sm:inline">
+              Free-form messages &amp; attachments allowed
             </span>
           </div>
         ) : waWindow.status === 'expiring_soon' ? (
-          <div className="w-full bg-amber-50/90 border border-amber-300 text-amber-900 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs animate-pulse">
-            <div className="flex items-center gap-2 min-w-0">
-              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-              <span className="font-bold shrink-0">⚠️ Window Expiring:</span>
-              <span className="truncate">
-                <strong>{waWindow.time_remaining_formatted}</strong> remaining
+          <div className="px-3.5 py-1 bg-amber-50 border-b border-amber-200 text-amber-900 flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="font-semibold">
+                Window closing in <strong>{waWindow.time_remaining_formatted}</strong>
               </span>
             </div>
             <button
               onClick={onOpenTaskModal}
-              className="text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold px-2.5 py-1 rounded-lg shrink-0 shadow-sm"
+              className="text-[10px] bg-amber-600 hover:bg-amber-700 text-white font-semibold px-2 py-0.5 rounded shrink-0"
             >
               Urgent Follow-Up
             </button>
           </div>
         ) : (
-          <div className="w-full bg-rose-50/90 border border-rose-200 text-rose-900 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              <span className="font-bold shrink-0">🔴 Window Closed:</span>
-              <span className="text-rose-700 text-[11px] truncate hidden sm:inline">
-                Meta requires an approved template to restart chat.
+          <div className="px-3.5 py-1 bg-rose-50/95 border-b border-rose-200 text-rose-900 flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span className="font-semibold">24h Window Closed</span>
+              <span className="text-rose-700 truncate hidden sm:inline">
+                · Send an approved template to restart chat
               </span>
             </div>
             <button
               onClick={() => setShowTemplateModal(true)}
-              className="text-xs bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1 rounded-lg shadow-sm shrink-0 transition"
+              className="text-[10px] bg-[#008069] hover:bg-[#006b57] text-white font-semibold px-2.5 py-0.5 rounded shrink-0 transition"
             >
               Send Template
             </button>
@@ -502,30 +521,43 @@ export default function ChatWindow({
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
-        className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-100/70"
+        className="flex-1 overflow-y-auto px-4 sm:px-7 py-3 space-y-2 whatsapp-wallpaper"
       >
-        {showStarredOnly && visibleMessages.length === 0 ? (
-          <div className="py-12 text-center text-xs text-slate-400">
+        {showStarredOnly && sortedVisibleMessages.length === 0 ? (
+          <div className="py-12 text-center text-xs text-[#667781] bg-white/80 rounded-xl max-w-sm mx-auto p-4 shadow-xs">
             No starred messages in this conversation yet. Hover over any message and click the ★ Star icon.
           </div>
-        ) : visibleMessages.map((msg) => {
+        ) : sortedVisibleMessages.length === 0 ? (
+          <div className="py-12 text-center text-xs text-[#667781] bg-white/85 rounded-xl max-w-sm mx-auto p-4 shadow-xs">
+            No messages yet in this conversation.
+          </div>
+        ) : messageDayGroups.map((dayGroup) => (
+          <div key={dayGroup.dayKey} className="space-y-1.5">
+            {/* Sticky WhatsApp Day Separator Pill */}
+            <div className="sticky top-1.5 z-10 flex justify-center py-1 pointer-events-none">
+              <span className="bg-white/95 backdrop-blur-xs text-[#54656f] text-[11px] font-medium px-3 py-0.5 rounded-lg shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] border border-black/5 select-none">
+                {dayGroup.label}
+              </span>
+            </div>
+
+            {dayGroup.items.map((msg) => {
           if (msg.is_internal_note) {
             return (
               <div key={msg.id} id={`msg-${msg.id}`} className="flex justify-center my-2">
-                <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-4 py-2.5 max-w-[85%] md:max-w-[65%] lg:max-w-[60%] shadow-sm text-[13px] md:text-sm break-words [overflow-wrap:anywhere]">
-                  <div className="flex items-center gap-1.5 font-bold text-amber-700 mb-1">
+                <div className="bg-amber-50/95 border border-amber-200 text-amber-950 rounded-xl px-3.5 py-2 max-w-[85%] md:max-w-[65%] shadow-xs text-[13px] break-words [overflow-wrap:anywhere]">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-800 text-[11px] mb-0.5">
                     <Lock className="w-3 h-3 text-amber-600 shrink-0" />
-                    <span className="truncate">Internal Team Note • {msg.sender?.name || 'Agent'}</span>
+                    <span className="truncate">Internal Note · {msg.sender?.name || 'Agent'}</span>
+                    <span
+                      className="text-[10px] text-amber-600/80 ml-auto shrink-0"
+                      title={formatWhatsAppFullDateTime(msg.created_at)}
+                    >
+                      {formatWhatsAppTime(msg.created_at)}
+                    </span>
                   </div>
                   <p className="leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                     {msg.message}
                   </p>
-                  <div className="text-[10px] text-amber-600 text-right mt-1 font-mono">
-                    {new Date(msg.created_at).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </div>
                 </div>
               </div>
             );
@@ -544,16 +576,10 @@ export default function ChatWindow({
             <div
               key={msg.id}
               id={`msg-${msg.id}`}
-              className={`group relative flex items-end gap-1.5 rounded-xl transition-all ${
+              className={`group relative flex items-end gap-1.5 rounded-lg transition-all ${
                 isInbound ? 'justify-start' : 'justify-end'
-              } ${highlightedMsgId === msg.id ? 'ring-2 ring-amber-400 bg-amber-50/60 p-1' : ''}`}
+              } ${highlightedMsgId === msg.id ? 'ring-2 ring-amber-400 bg-amber-100/60 p-1' : ''}`}
             >
-              {/* Inbound Contact Avatar */}
-              {isInbound && (
-                <div className="order-1 w-7 h-7 rounded-full bg-slate-300 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0 self-end mb-1">
-                  {conversation.contact.name.charAt(0)}
-                </div>
-              )}
 
               {/* WhatsApp Action Buttons (Hover or Popover Open) */}
               <div
@@ -718,28 +744,22 @@ export default function ChatWindow({
               <div
                 className={`order-2 flex flex-col ${
                   isInbound ? 'items-start' : 'items-end'
-                } max-w-[85%] md:max-w-[65%] lg:max-w-[60%]`}
+                } max-w-[82%] md:max-w-[66%] lg:max-w-[58%]`}
               >
                 <div
-                  className={`w-full rounded-2xl px-4 py-2.5 shadow-sm text-[13px] md:text-sm leading-relaxed break-words [overflow-wrap:anywhere] ${
+                  className={`w-full rounded-lg px-2.5 py-1.5 shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] text-[13px] leading-[1.38] break-words [overflow-wrap:anywhere] text-[#111b21] ${
                     isInbound
-                      ? 'bg-white text-slate-900 border border-slate-200/90 rounded-bl-none'
+                      ? 'bg-white rounded-tl-none'
                       : isFailed
-                      ? 'bg-emerald-700 text-white border border-rose-400 rounded-br-none'
-                      : 'bg-emerald-600 text-white rounded-br-none'
+                      ? 'bg-[#d9fdd3] rounded-tr-none ring-1 ring-rose-400'
+                      : 'bg-[#d9fdd3] rounded-tr-none'
                   }`}
                 >
                   {/* Template Header Badge if template */}
                   {msg.metadata?.template_name && !isDeleted && (
-                    <div
-                      className={`font-bold text-[10px] pb-1 mb-1.5 flex items-center justify-between border-b ${
-                        isInbound
-                          ? 'border-slate-200 text-slate-500'
-                          : 'border-emerald-500/60 text-emerald-200'
-                      }`}
-                    >
-                      <span>Template: {msg.metadata.template_name}</span>
-                      <span className="uppercase text-[9px] px-1 py-0.2 rounded font-mono bg-black/10">
+                    <div className="font-semibold text-[10px] pb-1 mb-1 flex items-center justify-between gap-2 border-b border-black/10 text-[#008069]">
+                      <span className="truncate">Template: {msg.metadata.template_name}</span>
+                      <span className="uppercase text-[9px] px-1 rounded font-mono bg-black/5 text-slate-600 shrink-0">
                         {msg.metadata.template_language || 'en_US'}
                       </span>
                     </div>
@@ -747,7 +767,7 @@ export default function ChatWindow({
 
                   {/* Media Attachment Previews */}
                   {hasAttachments && (
-                    <div className="space-y-1.5 mb-2">
+                    <div className="space-y-1.5 mb-1.5">
                       {msg.attachments && msg.attachments.length > 0 ? (
                         msg.attachments.map((att) => {
                           const fileUrl = getMediaUrl(att.file_path);
@@ -757,7 +777,7 @@ export default function ChatWindow({
                             return (
                               <div
                                 key={att.id}
-                                className="rounded-xl overflow-hidden max-w-sm border border-slate-200/40"
+                                className="rounded-md overflow-hidden max-w-sm border border-black/10"
                               >
                                 <img
                                   src={fileUrl}
@@ -775,26 +795,22 @@ export default function ChatWindow({
                               href={fileUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className={`p-2.5 rounded-xl flex items-center justify-between gap-3 border text-xs transition ${
+                              className={`p-2 rounded-lg flex items-center justify-between gap-3 border text-xs transition ${
                                 isInbound
-                                  ? 'bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-800'
-                                  : 'bg-emerald-700/60 border-emerald-500/50 hover:bg-emerald-700 text-white'
+                                  ? 'bg-[#f0f2f5] border-slate-200 hover:bg-slate-200/60 text-[#111b21]'
+                                  : 'bg-[#c8f3c0] border-[#a8e29e] hover:bg-[#bcecae] text-[#111b21]'
                               }`}
                             >
                               <div className="flex items-center gap-2 min-w-0">
-                                <FileText
-                                  className={`w-5 h-5 shrink-0 ${
-                                    isInbound ? 'text-emerald-600' : 'text-emerald-200'
-                                  }`}
-                                />
+                                <FileText className="w-4 h-4 shrink-0 text-[#008069]" />
                                 <div className="truncate">
-                                  <div className="font-bold truncate">{att.file_name}</div>
-                                  <div className="text-[10px] opacity-75">
+                                  <div className="font-semibold truncate">{att.file_name}</div>
+                                  <div className="text-[10px] text-[#667781]">
                                     {(att.file_size / 1024).toFixed(1)} KB
                                   </div>
                                 </div>
                               </div>
-                              <Download className="w-4 h-4 shrink-0 opacity-80 hover:opacity-100" />
+                              <Download className="w-4 h-4 shrink-0 text-[#54656f]" />
                             </a>
                           );
                         })
@@ -804,17 +820,19 @@ export default function ChatWindow({
                           href={getMediaUrl(msg.metadata.attachment_url)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className={`p-2.5 rounded-xl flex items-center justify-between gap-3 border text-xs transition ${
-                            isInbound ? 'bg-slate-50 border-slate-200' : 'bg-emerald-700/60 text-white'
+                          className={`p-2 rounded-lg flex items-center justify-between gap-3 border text-xs transition ${
+                            isInbound
+                              ? 'bg-[#f0f2f5] border-slate-200 text-[#111b21]'
+                              : 'bg-[#c8f3c0] border-[#a8e29e] text-[#111b21]'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <FileText className="w-5 h-5 shrink-0" />
+                            <FileText className="w-4 h-4 shrink-0 text-[#008069]" />
                             <span className="truncate">
                               {msg.metadata.file_name || 'Attached File'}
                             </span>
                           </div>
-                          <Download className="w-4 h-4 shrink-0" />
+                          <Download className="w-4 h-4 shrink-0 text-[#54656f]" />
                         </a>
                       )}
                     </div>
@@ -823,7 +841,7 @@ export default function ChatWindow({
                   {/* Message text content */}
                   {isDeleted ? (
                     <p
-                      className="italic opacity-80 flex items-center gap-1.5 text-xs py-0.5 select-none"
+                      className="italic text-[#667781] flex items-center gap-1.5 text-xs py-0.5 select-none"
                       title={
                         msg.metadata?.deleted_by
                           ? `Deleted for everyone by ${msg.metadata.deleted_by}`
@@ -842,11 +860,7 @@ export default function ChatWindow({
                       <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                         {msg.message}
                         {isEdited && (
-                          <span
-                            className={`text-[10px] italic ml-1.5 select-none ${
-                              isInbound ? 'text-slate-400' : 'text-emerald-200'
-                            }`}
-                          >
+                          <span className="text-[10px] italic ml-1.5 select-none text-[#667781]">
                             (edited)
                           </span>
                         )}
@@ -855,22 +869,15 @@ export default function ChatWindow({
                   )}
 
                   {/* Timestamp and WhatsApp Colored Receipts */}
-                  <div
-                    className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
-                      isInbound ? 'text-slate-400' : 'text-emerald-100'
-                    }`}
-                  >
+                  <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
                     {isStarred && !isDeleted && (
                       <Star
-                        className="w-2.5 h-2.5 text-amber-400 fill-amber-400 shrink-0"
+                        className="w-2.5 h-2.5 text-[#667781] fill-[#667781] shrink-0"
                         aria-label="Starred message"
                       />
                     )}
-                    <span>
-                      {new Date(msg.created_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                    <span title={formatWhatsAppFullDateTime(msg.created_at)}>
+                      {formatWhatsAppTime(msg.created_at)}
                     </span>
 
                     {/* Outbound WhatsApp Colored Double/Single Ticks */}
@@ -885,19 +892,15 @@ export default function ChatWindow({
                         onClick={() => setSelectedInfoMessage(msg)}
                       >
                         {msg.status === 'read' ? (
-                          // WhatsApp Cyan-Blue Double Tick
-                          <CheckCheck className="w-3.5 h-3.5 text-[#53bdeb] drop-shadow-xs" />
+                          <CheckCheck className="w-3.5 h-3.5 text-[#53bdeb]" />
                         ) : msg.status === 'delivered' ? (
-                          // WhatsApp Grey Double Tick
-                          <CheckCheck className="w-3.5 h-3.5 text-slate-300" />
+                          <CheckCheck className="w-3.5 h-3.5 text-[#667781]" />
                         ) : msg.status === 'sent' ? (
-                          // WhatsApp Grey Single Tick
-                          <Check className="w-3.5 h-3.5 text-slate-300" />
+                          <Check className="w-3.5 h-3.5 text-[#667781]" />
                         ) : isFailed ? (
-                          // Failed Alert Icon
-                          <AlertCircle className="w-3.5 h-3.5 text-rose-300 hover:text-white transition animate-pulse" />
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-600 hover:text-rose-700 transition" />
                         ) : (
-                          <Clock className="w-3.5 h-3.5 text-slate-300" />
+                          <Clock className="w-3 h-3 text-[#667781]" />
                         )}
                       </span>
                     )}
@@ -954,6 +957,8 @@ export default function ChatWindow({
             </div>
           );
         })}
+          </div>
+        ))}
         <div ref={messagesEndRef} />
       </div>
 
@@ -970,30 +975,30 @@ export default function ChatWindow({
       )}
       </div>
 
-      {/* 4. Composer (Clean, Attachments, WhatsApp & Notes) */}
-      <div className="bg-white border-t border-slate-200 p-3 shrink-0">
-        {/* Switcher Tab */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
-          <div className="flex items-center gap-1.5">
+      {/* 4. Compact WhatsApp Composer */}
+      <div className="bg-[#f0f2f5] border-t border-slate-200/90 px-3 py-2 shrink-0">
+        {/* Compact Mode Tabs */}
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setActiveTab('message')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition flex items-center gap-1 ${
                 activeTab === 'message'
-                  ? 'bg-emerald-500 text-white shadow-sm'
-                  : 'text-slate-500 hover:bg-slate-100'
+                  ? 'bg-[#008069] text-white shadow-2xs'
+                  : 'text-[#54656f] hover:bg-black/5'
               }`}
             >
               <MessageSquare className="w-3 h-3" />
-              <span>WhatsApp Message</span>
+              <span>WhatsApp</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('note')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold flex items-center gap-1 transition ${
                 activeTab === 'note'
-                  ? 'bg-amber-500 text-white shadow-sm'
-                  : 'text-slate-500 hover:bg-slate-100'
+                  ? 'bg-amber-500 text-white shadow-2xs'
+                  : 'text-[#54656f] hover:bg-black/5'
               }`}
             >
               <Lock className="w-3 h-3" />
@@ -1002,33 +1007,37 @@ export default function ChatWindow({
           </div>
 
           {!waWindow.can_send_freeform && activeTab === 'message' && (
-            <span className="text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-              Window Closed
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowTemplateModal(true)}
+              className="text-[10px] font-semibold text-rose-700 bg-rose-100/80 hover:bg-rose-100 px-2 py-0.5 rounded-md border border-rose-200 transition"
+            >
+              Window Closed · Send Template
+            </button>
           )}
         </div>
 
         {/* Selected File Attachment Chip */}
         {selectedFile && (
-          <div className="mb-2 p-2 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-xs">
+          <div className="mb-1.5 px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg flex items-center justify-between text-xs shadow-2xs">
             <div className="flex items-center gap-2 truncate">
-              <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="font-bold text-slate-800 truncate">{selectedFile.name}</span>
-              <span className="text-[10px] text-slate-500 shrink-0">
+              <FileText className="w-3.5 h-3.5 text-[#008069] shrink-0" />
+              <span className="font-semibold text-[#111b21] truncate">{selectedFile.name}</span>
+              <span className="text-[10px] text-[#667781] shrink-0">
                 ({(selectedFile.size / 1024).toFixed(1)} KB)
               </span>
             </div>
             <button
               type="button"
               onClick={removeSelectedFile}
-              className="p-1 rounded-lg hover:bg-emerald-200/60 text-slate-500 transition shrink-0"
+              className="p-0.5 rounded hover:bg-slate-100 text-slate-500 transition shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex items-end gap-2">
+        <form onSubmit={handleSubmit} className="flex items-center gap-2">
           {/* Hidden File Input */}
           <input
             type="file"
@@ -1045,26 +1054,38 @@ export default function ChatWindow({
               onClick={() => fileInputRef.current?.click()}
               disabled={!waWindow.can_send_freeform}
               title="Attach photo, document, PDF or audio"
-              className="p-2.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-xl border border-slate-200 transition shrink-0 disabled:opacity-40"
+              className="w-9 h-9 flex items-center justify-center text-[#54656f] hover:text-[#111b21] hover:bg-black/5 rounded-full transition shrink-0 disabled:opacity-40"
             >
               <Paperclip className="w-4 h-4" />
             </button>
           )}
 
-          <div className="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-2 focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 transition">
+          <div
+            className={`flex-1 rounded-lg px-3 py-1.5 border transition ${
+              activeTab === 'note'
+                ? 'bg-amber-50/90 border-amber-200 focus-within:border-amber-400'
+                : 'bg-white border-slate-200/80 focus-within:border-emerald-500'
+            }`}
+          >
             <textarea
-              rows={2}
+              rows={1}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSubmit(e as any);
+                }
+              }}
               placeholder={
                 activeTab === 'note'
-                  ? 'Write an internal note (@Rahul please verify stock) - customer will NOT receive this...'
+                  ? 'Write internal team note (@Rahul please check)...'
                   : waWindow.can_send_freeform
-                  ? 'Type a WhatsApp message or attach a file...'
-                  : 'WhatsApp window expired. Click "Send Template" above to re-engage.'
+                  ? 'Type a message'
+                  : '24h window closed — use Send Template above'
               }
               disabled={!waWindow.can_send_freeform && activeTab === 'message'}
-              className="w-full bg-transparent border-0 text-xs text-slate-900 focus:outline-none resize-none placeholder:text-slate-400 break-words [overflow-wrap:anywhere]"
+              className="w-full max-h-24 bg-transparent border-0 text-[13px] text-[#111b21] focus:outline-none resize-none placeholder:text-[#667781] break-words [overflow-wrap:anywhere] leading-snug"
             />
           </div>
 
@@ -1075,11 +1096,12 @@ export default function ChatWindow({
               isSending ||
               (!waWindow.can_send_freeform && activeTab === 'message')
             }
-            className={`p-2.5 rounded-xl text-white font-bold transition shadow-md disabled:opacity-40 shrink-0 ${
+            className={`w-9 h-9 rounded-full text-white flex items-center justify-center transition shadow-xs disabled:opacity-40 shrink-0 ${
               activeTab === 'note'
-                ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/30'
-                : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30'
+                ? 'bg-amber-600 hover:bg-amber-500'
+                : 'bg-[#00a884] hover:bg-[#008f72]'
             }`}
+            title={activeTab === 'note' ? 'Save internal note' : 'Send WhatsApp message'}
           >
             <Send className="w-4 h-4" />
           </button>

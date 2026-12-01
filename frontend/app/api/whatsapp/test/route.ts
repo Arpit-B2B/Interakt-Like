@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne } from '@/lib/server/db';
+import { decryptSecret } from '@/lib/server/crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,13 +13,21 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+      return NextResponse.json(
+        { message: 'Unauthorized. WhatsApp Cloud settings are restricted to Admin users.' },
+        { status: 403 }
+      );
+    }
 
     const account = await queryOne<any>(
       'SELECT * FROM whatsapp_accounts WHERE tenant_id = ? LIMIT 1',
       [user.tenant_id]
     );
 
-    if (!account || !account.phone_number_id || !account.encrypted_access_token) {
+    const accessToken = decryptSecret(account?.encrypted_access_token);
+
+    if (!account || !account.phone_number_id || !accessToken) {
       return NextResponse.json(
         {
           success: false,
@@ -31,7 +40,7 @@ export async function POST(request: Request) {
     // Ping Meta Graph API
     const metaUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
       account.phone_number_id
-    )}?access_token=${encodeURIComponent(account.encrypted_access_token)}`;
+    )}?access_token=${encodeURIComponent(accessToken)}`;
 
     const metaRes = await fetch(metaUrl);
     const metaData = await metaRes.json();

@@ -5,8 +5,12 @@ import AppLayout from '@/components/layout/AppLayout';
 import TeamList from '@/components/team/TeamList';
 import { api } from '@/lib/apiClient';
 import { User } from '@/lib/types';
+import { useAuth } from '@/context/AuthContext';
+import { isScopedDepartmentUser } from '@/lib/department';
 
 export default function TeamPage() {
+  const { user } = useAuth();
+  const isScoped = isScopedDepartmentUser(user);
   const [members, setMembers] = useState<User[]>([]);
 
   const fetchTeam = async () => {
@@ -25,8 +29,12 @@ export default function TeamPage() {
 
   return (
     <AppLayout
-      title="Team Management"
-      subtitle="Manage agents, sales managers, roles, and automated chat assignments"
+      title={isScoped ? 'My Team Directory' : 'Team Management'}
+      subtitle={
+        isScoped
+          ? 'View members in your department (read-only)'
+          : 'Manage Sales, Purchase, and Admin departments, members, roles, and access'
+      }
     >
       <TeamList members={members} onRefresh={fetchTeam} />
     </AppLayout>

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, userCanAccessContact } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 import * as XLSX from 'xlsx';
 
@@ -247,6 +247,9 @@ export async function POST(request: NextRequest) {
       let contactId: number;
 
       if (record.isUpdate && record.existingId) {
+        if (!(await userCanAccessContact(user, record.existingId))) {
+          continue;
+        }
         contactId = record.existingId;
         // Non-destructive update: update only fields that have values
         await execute(
@@ -261,10 +264,11 @@ export async function POST(request: NextRequest) {
         updatedCount++;
       } else {
         const res = await execute(
-          `INSERT INTO contacts (tenant_id, owner_id, name, phone, email, company, location, status, lead_score, lead_category, last_interaction_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'lead', 20, 'warm', NOW(), NOW(), NOW())`,
+          `INSERT INTO contacts (tenant_id, owner_id, created_by, name, phone, email, company, location, status, lead_score, lead_category, last_interaction_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'lead', 20, 'warm', NOW(), NOW(), NOW())`,
           [
             user.tenant_id,
+            user.id,
             user.id,
             record.name,
             record.phone,

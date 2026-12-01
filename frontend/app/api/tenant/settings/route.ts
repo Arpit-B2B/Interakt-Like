@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +12,12 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+      return NextResponse.json(
+        { message: 'Unauthorized. Workspace settings are restricted to Admin users.' },
+        { status: 403 }
+      );
+    }
 
     const tenant = await queryOne<any>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
     if (!tenant) {
@@ -61,7 +67,7 @@ export async function PUT(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (!hasPermission(user, 'manage_settings')) {
+    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
       return NextResponse.json(
         { message: 'Unauthorized. Manage settings permission required.' },
         { status: 403 }

@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, ensureSystemAdminAvailable } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  ensureSystemAdminAvailable,
+  isDepartmentScopedUser,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, withTransaction, toIsoString } from '@/lib/server/db';
 
 export async function PUT(
@@ -14,7 +19,10 @@ export async function PUT(
 
     const { user } = authOrResponse;
 
-    if (!hasPermission(user, 'manage_team') && !hasPermission(user, 'manage_roles')) {
+    if (
+      isDepartmentScopedUser(user) ||
+      (!hasPermission(user, 'manage_team') && !hasPermission(user, 'manage_roles'))
+    ) {
       return NextResponse.json(
         { message: 'Unauthorized: You do not have permission to edit team members.' },
         { status: 403 }
@@ -157,7 +165,10 @@ export async function DELETE(
 
     const { user } = authOrResponse;
 
-    if (!hasPermission(user, 'manage_team') && !hasPermission(user, 'manage_roles')) {
+    if (
+      isDepartmentScopedUser(user) ||
+      (!hasPermission(user, 'manage_team') && !hasPermission(user, 'manage_roles'))
+    ) {
       return NextResponse.json(
         { message: 'Unauthorized: You do not have permission to remove team members.' },
         { status: 403 }

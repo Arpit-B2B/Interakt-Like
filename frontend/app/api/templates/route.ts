@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
+import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,32 +20,43 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status');
     const search = searchParams.get('search');
 
-    const whereClauses: string[] = ['tenant_id = ?'];
+    const whereClauses: string[] = ['t.tenant_id = ?'];
     const whereParams: any[] = [user.tenant_id];
 
+    if (isDepartmentScopedUser(user)) {
+      whereClauses.push('t.created_by = ?');
+      whereParams.push(user.id);
+    }
+
     if (category) {
-      whereClauses.push('category = ?');
+      whereClauses.push('t.category = ?');
       whereParams.push(category);
     }
 
     if (status) {
-      whereClauses.push('status = ?');
+      whereClauses.push('t.status = ?');
       whereParams.push(status);
     }
 
     if (search) {
-      whereClauses.push('(name LIKE ? OR body LIKE ?)');
+      whereClauses.push('(t.name LIKE ? OR t.body LIKE ?)');
       whereParams.push(`%${search}%`, `%${search}%`);
     }
 
     const templates = await query<any>(
-      `SELECT * FROM templates WHERE ${whereClauses.join(' AND ')} ORDER BY created_at DESC`,
+      `SELECT t.*, u.name as creator_name
+       FROM templates t
+       LEFT JOIN users u ON t.created_by = u.id
+       WHERE ${whereClauses.join(' AND ')}
+       ORDER BY t.created_at DESC`,
       whereParams
     );
 
     const result = templates.map((t) => ({
       id: t.id,
       tenant_id: t.tenant_id,
+      created_by: t.created_by ?? null,
+      creator: t.created_by ? { id: t.created_by, name: t.creator_name || 'User' } : null,
       name: t.name,
       category: t.category,
       language: t.language,
@@ -156,12 +168,9 @@ export async function POST(request: Request) {
 
     if (submit_to_meta) {
       status = 'submitted';
-      const account = await queryOne<any>(
-        "SELECT whatsapp_business_account_id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? AND status = 'connected' LIMIT 1",
-        [user.tenant_id]
-      );
+      const account = await getConnectedWhatsAppAccount(user.tenant_id);
 
-      if (account && account.encrypted_access_token && account.whatsapp_business_account_id) {
+      if (account && account.access_token && account.whatsapp_business_account_id) {
         try {
           const components: any[] = [];
           if (header && header.type) {
@@ -196,7 +205,7 @@ export async function POST(request: Request) {
             {
               method: 'POST',
               headers: {
-                Authorization: `Bearer ${account.encrypted_access_token}`,
+                Authorization: `Bearer ${account.access_token}`,
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({
@@ -225,10 +234,11 @@ export async function POST(request: Request) {
     }
 
     const res = await execute(
-      `INSERT INTO templates (tenant_id, name, category, language, header, body, footer, buttons, meta_template_id, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO templates (tenant_id, created_by, name, category, language, header, body, footer, buttons, meta_template_id, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         user.tenant_id,
+        user.id,
         cleanName,
         category,
         language,

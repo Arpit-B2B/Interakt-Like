@@ -283,6 +283,22 @@ export default function CampaignWizard() {
       return;
     }
 
+    let scheduledIso: string | null = null;
+    if (sendTiming === 'later') {
+      if (!scheduledAt) {
+        setError('Please select a date and time for your scheduled campaign.');
+        setCurrentStep(1);
+        return;
+      }
+      const parsedDate = new Date(scheduledAt);
+      if (isNaN(parsedDate.getTime())) {
+        setError('Please provide a valid scheduled date and time.');
+        setCurrentStep(1);
+        return;
+      }
+      scheduledIso = parsedDate.toISOString();
+    }
+
     setIsSubmitting(true);
     setError(null);
     try {
@@ -295,7 +311,7 @@ export default function CampaignWizard() {
         target_type: targetType,
         target_ids: selectedTargetIds,
         send_now: sendTiming === 'now',
-        scheduled_at: sendTiming === 'later' && scheduledAt ? scheduledAt : null,
+        scheduled_at: scheduledIso,
       });
 
       router.push(`/campaigns/${res.campaign_id}`);
@@ -674,6 +690,10 @@ export default function CampaignWizard() {
               onClick={() => {
                 if (!name.trim()) {
                   setError('Please enter a campaign name.');
+                  return;
+                }
+                if (sendTiming === 'later' && !scheduledAt) {
+                  setError('Please select a date and time for scheduled dispatch.');
                   return;
                 }
                 setError(null);
@@ -1077,26 +1097,44 @@ export default function CampaignWizard() {
           {targetType === 'tags' && (
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
               <div className="text-xs font-bold text-slate-700">Choose Tags:</div>
-              <div className="flex flex-wrap gap-2">
-                {tags.map((t) => {
-                  const isChecked = selectedTargetIds.includes(t.id);
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => toggleTargetId(t.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border ${
-                        isChecked
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <TagIcon className="w-3 h-3" />
-                      <span>{t.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {tags.length === 0 ? (
+                <div className="text-xs text-slate-500">
+                  No tags found in your workspace yet. Add tags to contacts or import contacts with tags first.
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {tags.map((t: any) => {
+                    const isChecked = selectedTargetIds.includes(t.id);
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => toggleTargetId(t.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border ${
+                          isChecked
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: isChecked ? '#FFFFFF' : t.color || '#10B981' }}
+                        />
+                        <span>{t.name}</span>
+                        {typeof t.contact_count === 'number' && (
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                              isChecked ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {t.contact_count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -1182,8 +1220,10 @@ export default function CampaignWizard() {
                 </div>
                 <div className="flex items-center justify-between pb-2 border-b border-slate-200">
                   <span className="text-slate-500">Schedule:</span>
-                  <span className="font-bold text-purple-700 capitalize">
-                    {sendTiming === 'now' ? 'Instant Dispatch' : `Scheduled for ${scheduledAt}`}
+                  <span className="font-bold text-purple-700">
+                    {sendTiming === 'now'
+                      ? 'Instant Dispatch'
+                      : `Scheduled for ${scheduledAt ? new Date(scheduledAt).toLocaleString() : 'TBD'}`}
                   </span>
                 </div>
                 {hasMediaHeader && (
@@ -1365,8 +1405,16 @@ export default function CampaignWizard() {
               disabled={isSubmitting}
               className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-md disabled:opacity-50"
             >
-              <Send className="w-4 h-4" />
-              <span>{isSubmitting ? 'Launching Campaign...' : 'Launch Campaign Now'}</span>
+              {sendTiming === 'later' ? <Clock className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+              <span>
+                {isSubmitting
+                  ? sendTiming === 'later'
+                    ? 'Scheduling Campaign...'
+                    : 'Launching Campaign...'
+                  : sendTiming === 'later'
+                  ? 'Schedule Campaign'
+                  : 'Launch Campaign Now'}
+              </span>
             </button>
           </div>
         </div>

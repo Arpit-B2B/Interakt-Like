@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requirePermission } from '@/lib/server/auth';
+import { requirePermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, withTransaction, toIsoString } from '@/lib/server/db';
 
 export async function PUT(
@@ -13,6 +13,12 @@ export async function PUT(
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user)) {
+      return NextResponse.json(
+        { message: 'Forbidden: Only Admin users can modify roles.' },
+        { status: 403 }
+      );
+    }
     const roleId = Number(params.id);
     const body = await request.json();
     const { name, display_name, description, permissions } = body;
@@ -117,6 +123,12 @@ export async function DELETE(
     }
 
     const { user } = authOrResponse;
+    if (isDepartmentScopedUser(user)) {
+      return NextResponse.json(
+        { message: 'Forbidden: Only Admin users can delete roles.' },
+        { status: 403 }
+      );
+    }
     const roleId = Number(params.id);
 
     const role = await queryOne<any>(

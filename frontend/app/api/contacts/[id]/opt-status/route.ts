@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireAuth, hasPermission, userCanAccessContact } from '@/lib/server/auth';
 import { queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -30,6 +30,13 @@ export async function PUT(
 
     if (!contact) {
       return NextResponse.json({ message: 'Contact not found.' }, { status: 404 });
+    }
+
+    if (!(await userCanAccessContact(user, contact.id))) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only update contacts you created or were allotted.' },
+        { status: 403 }
+      );
     }
 
     const body = await request.json();

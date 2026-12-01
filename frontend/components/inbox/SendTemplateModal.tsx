@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { WhatsAppTemplate } from '@/lib/types';
+import { useAuth } from '@/context/AuthContext';
+import { isScopedDepartmentUser } from '@/lib/department';
 import { X, Send, FileCode, CheckCircle2, AlertCircle, Eye, Info } from 'lucide-react';
 
 interface Props {
@@ -20,6 +22,8 @@ interface Props {
 }
 
 export default function SendTemplateModal({ isOpen, onClose, onSend, contactName = 'Customer' }: Props) {
+  const { user } = useAuth();
+  const isScoped = isScopedDepartmentUser(user);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
   const [variables, setVariables] = useState<Record<string, string>>({});
@@ -201,13 +205,15 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
             <FileCode className="w-10 h-10 text-slate-300 mx-auto" />
             <h4 className="text-sm font-bold text-slate-700">No Approved Templates Found</h4>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              You need at least one approved WhatsApp template to re-engage customers outside the 24h window.
+              {isScoped
+                ? 'You can only use approved or submitted templates created by you. Create a template in Templates Manager first.'
+                : 'You need at least one approved WhatsApp template to re-engage customers outside the 24h window.'}
             </p>
             <a
-              href="/templates"
+              href={isScoped ? '/templates/new' : '/templates'}
               className="inline-block px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-sm hover:bg-emerald-500"
             >
-              Go to Templates Manager
+              {isScoped ? 'Create Your Template' : 'Go to Templates Manager'}
             </a>
           </div>
         ) : (

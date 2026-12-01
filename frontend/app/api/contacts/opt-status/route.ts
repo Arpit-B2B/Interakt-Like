@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  buildContactVisibilityCondition,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -23,20 +27,27 @@ export async function GET(request: NextRequest) {
     const allowPhoneSearch = tenantSettings.allow_phone_search !== false;
     const canSearchPhone = hasPermission(user, 'manage_contacts') || allowPhoneSearch;
 
-    // Summary counts across all tenant contacts
+    const visibility = buildContactVisibilityCondition(user, 'c');
+
+    // Summary counts scoped to visible contacts
     const countsRow = await queryOne<any>(
       `SELECT
          COUNT(*) as total,
-         SUM(CASE WHEN COALESCE(opt_in_status, 'opted_in') = 'opted_in' THEN 1 ELSE 0 END) as opted_in,
-         SUM(CASE WHEN opt_in_status = 'opted_out' THEN 1 ELSE 0 END) as opted_out,
-         SUM(CASE WHEN opt_in_status = 'pending' THEN 1 ELSE 0 END) as pending
-       FROM contacts
-       WHERE tenant_id = ?`,
-      [user.tenant_id]
+         SUM(CASE WHEN COALESCE(c.opt_in_status, 'opted_in') = 'opted_in' THEN 1 ELSE 0 END) as opted_in,
+         SUM(CASE WHEN c.opt_in_status = 'opted_out' THEN 1 ELSE 0 END) as opted_out,
+         SUM(CASE WHEN c.opt_in_status = 'pending' THEN 1 ELSE 0 END) as pending
+       FROM contacts c
+       WHERE c.tenant_id = ? AND ${visibility.sql}`,
+      [user.tenant_id, ...visibility.params]
     );
 
     const whereClauses: string[] = ['c.tenant_id = ?'];
     const whereParams: any[] = [user.tenant_id];
+
+    if (visibility.sql !== '1=1') {
+      whereClauses.push(visibility.sql);
+      whereParams.push(...visibility.params);
+    }
 
     if (['opted_in', 'opted_out', 'pending'].includes(optStatus)) {
       whereClauses.push("COALESCE(c.opt_in_status, 'opted_in') = ?");
@@ -142,6 +153,7 @@ export async function POST(request: NextRequest) {
 
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const placeholders = contactIds.map(() => '?').join(',');
+    const visibility = buildContactVisibilityCondition(user, 'contacts');
 
     await execute(
       `UPDATE contacts
@@ -150,7 +162,7 @@ export async function POST(request: NextRequest) {
            opt_in_updated_at = ?,
            opt_out_reason = ?,
            updated_at = ?
-       WHERE tenant_id = ? AND id IN (${placeholders})`,
+       WHERE tenant_id = ? AND id IN (${placeholders}) AND ${visibility.sql}`,
       [
         status,
         `Manual Bulk (${user.name})`,
@@ -159,6 +171,7 @@ export async function POST(request: NextRequest) {
         nowStr,
         user.tenant_id,
         ...contactIds,
+        ...visibility.params,
       ]
     );
 

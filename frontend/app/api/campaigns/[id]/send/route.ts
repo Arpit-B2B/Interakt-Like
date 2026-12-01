@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
-import { query, queryOne, parseJson } from '@/lib/server/db';
-import { executeCampaignDispatch } from '@/lib/server/campaigns';
+import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
+import { queryOne, execute, parseJson } from '@/lib/server/db';
+import { executeCampaignDispatch, resolveCampaignAudience } from '@/lib/server/campaigns';
 
 export async function POST(
   request: NextRequest,
@@ -25,41 +25,61 @@ export async function POST(
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
     }
 
+    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only dispatch campaigns that you created.' },
+        { status: 403 }
+      );
+    }
+
+    if (!['draft', 'scheduled'].includes(campaign.status)) {
+      return NextResponse.json(
+        { message: `Campaign is already ${campaign.status} and cannot be re-dispatched.` },
+        { status: 409 }
+      );
+    }
+
     const template = await queryOne<any>(
-      'SELECT * FROM templates WHERE id = ?',
-      [campaign.template_id]
+      'SELECT * FROM templates WHERE id = ? AND tenant_id = ?',
+      [campaign.template_id, user.tenant_id]
     );
 
     if (!template) {
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
+    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+      return NextResponse.json(
+        { message: 'Forbidden: You can only use WhatsApp templates that you created.' },
+        { status: 403 }
+      );
+    }
+
     const targetType = campaign.target_type || 'all';
     const targetIds: number[] = parseJson(campaign.target_ids, []);
     const templateParams = parseJson(campaign.template_params, {});
 
-    // Resolve eligible audience recipients (exclude opted-out contacts)
-    let audienceSql =
-      "SELECT DISTINCT c.id, c.name, c.phone FROM contacts c WHERE c.tenant_id = ? AND COALESCE(c.opt_in_status, 'opted_in') != 'opted_out'";
-    const audienceParams: any[] = [user.tenant_id];
-
-    if (targetType === 'groups' && targetIds.length > 0) {
-      audienceSql += ` AND EXISTS (SELECT 1 FROM contact_group_members cgm WHERE cgm.contact_id = c.id AND cgm.group_id IN (${targetIds.map(() => '?').join(',')}))`;
-      audienceParams.push(...targetIds);
-    } else if (targetType === 'tags' && targetIds.length > 0) {
-      audienceSql += ` AND EXISTS (SELECT 1 FROM contact_tags ct WHERE ct.contact_id = c.id AND ct.tag_id IN (${targetIds.map(() => '?').join(',')}))`;
-      audienceParams.push(...targetIds);
-    } else if (targetType === 'contacts' && targetIds.length > 0) {
-      audienceSql += ` AND c.id IN (${targetIds.map(() => '?').join(',')})`;
-      audienceParams.push(...targetIds);
-    }
-
-    const recipients = await query<any>(audienceSql, audienceParams);
+    const recipients = await resolveCampaignAudience(user.tenant_id, targetType, targetIds, { user });
 
     if (recipients.length === 0) {
       return NextResponse.json(
         { message: 'Target audience has 0 valid recipients. Add contacts or select another audience segment.' },
         { status: 422 }
+      );
+    }
+
+    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const claim = await execute(
+      `UPDATE campaigns
+       SET status = 'processing', started_at = COALESCE(started_at, ?), updated_at = ?
+       WHERE id = ? AND tenant_id = ? AND status IN ('draft', 'scheduled')`,
+      [nowStr, nowStr, campaignId, user.tenant_id]
+    );
+
+    if (claim.affectedRows === 0) {
+      return NextResponse.json(
+        { message: 'Campaign is already being processed or completed.' },
+        { status: 409 }
       );
     }
 
