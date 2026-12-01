@@ -120,11 +120,10 @@ export default function WhatsAppSettings() {
         {/* Live Test Results Banner */}
         {testResult && (
           <div
-            className={`mt-4 p-4 rounded-xl border text-xs flex items-start gap-3 ${
-              testResult.success
+            className={`mt-4 p-4 rounded-xl border text-xs flex items-start gap-3 ${testResult.success
                 ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
                 : 'bg-rose-50 border-rose-200 text-rose-900'
-            }`}
+              }`}
           >
             {testResult.success ? (
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
