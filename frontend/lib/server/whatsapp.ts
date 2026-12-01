@@ -741,6 +741,14 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
   }
 }
 
+const MESSAGE_STATUS_RANK: Record<string, number> = {
+  failed: 0,
+  pending: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+};
+
 async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<void> {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   for (const statusObj of statuses) {
@@ -750,14 +758,18 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
 
     if (!metaMessageId || !newStatus) continue;
 
-    // 1. Update messages table with status and rich failure metadata
+    // 1. Update messages table monotonically so out-of-order Meta webhooks never downgrade read -> delivered -> sent
     const msg = await queryOne<any>(
-      'SELECT id, metadata FROM messages WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
+      'SELECT id, status, metadata FROM messages WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
       [tenantId, metaMessageId]
     );
 
     if (msg) {
       const meta: any = parseJson(msg.metadata, {});
+      const currentStatus = String(msg.status || 'pending');
+      const currentRank = MESSAGE_STATUS_RANK[currentStatus] ?? 0;
+      const incomingRank = MESSAGE_STATUS_RANK[newStatus] ?? -1;
+
       if (newStatus === 'failed' && errorObj) {
         meta.error = {
           code: errorObj.code || 0,
@@ -765,25 +777,43 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
           message: errorObj.message || errorObj.error_data?.details || 'Message could not be delivered by Meta',
           details: errorObj.error_data?.details || null,
         };
-        meta.failed_at = now;
+        meta.failed_at = meta.failed_at || now;
+      } else if (newStatus === 'sent') {
+        meta.sent_at = meta.sent_at || now;
       } else if (newStatus === 'delivered') {
-        meta.delivered_at = now;
+        meta.delivered_at = meta.delivered_at || now;
       } else if (newStatus === 'read') {
-        meta.read_at = now;
+        meta.delivered_at = meta.delivered_at || now;
+        meta.read_at = meta.read_at || now;
       }
+
+      const shouldUpdateStatus =
+        newStatus === 'failed'
+          ? currentRank < 2
+          : incomingRank > currentRank;
+      const nextStatus = shouldUpdateStatus ? newStatus : currentStatus;
 
       await execute(
         'UPDATE messages SET status = ?, metadata = ?, updated_at = ? WHERE id = ?',
-        [newStatus, JSON.stringify(meta), now, msg.id]
+        [nextStatus, JSON.stringify(meta), now, msg.id]
       );
     } else {
       await execute(
-        'UPDATE messages SET status = ?, updated_at = ? WHERE tenant_id = ? AND meta_message_id = ?',
-        [newStatus, now, tenantId, metaMessageId]
+        `UPDATE messages
+         SET status = CASE
+           WHEN ? = 'read' THEN 'read'
+           WHEN ? = 'delivered' AND status != 'read' THEN 'delivered'
+           WHEN ? = 'sent' AND status NOT IN ('delivered', 'read') THEN 'sent'
+           WHEN ? = 'failed' AND status NOT IN ('delivered', 'read') THEN 'failed'
+           ELSE status
+         END,
+         updated_at = ?
+         WHERE tenant_id = ? AND meta_message_id = ?`,
+        [newStatus, newStatus, newStatus, newStatus, now, tenantId, metaMessageId]
       );
     }
 
-    // 2. Update campaign_recipients table if part of a campaign
+    // 2. Update campaign_recipients table if part of a campaign (without downgrading read/delivered)
     const errorDetails = errorObj?.error_data?.details ? ` — ${errorObj.error_data.details}` : '';
     const errorCodePrefix = errorObj?.code ? `[#${errorObj.code}] ` : '';
     const errorStr = errorObj
@@ -791,13 +821,33 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
       : null;
     await execute(
       `UPDATE campaign_recipients 
-       SET status = ?, 
+       SET status = CASE
+             WHEN ? = 'read' THEN 'read'
+             WHEN ? = 'delivered' AND status != 'read' THEN 'delivered'
+             WHEN ? = 'sent' AND status NOT IN ('delivered', 'read') THEN 'sent'
+             WHEN ? = 'failed' AND status NOT IN ('delivered', 'read') THEN 'failed'
+             ELSE status
+           END,
            delivered_at = CASE WHEN (? = 'delivered' OR ? = 'read') THEN COALESCE(delivered_at, ?) ELSE delivered_at END,
            read_at = CASE WHEN ? = 'read' THEN COALESCE(read_at, ?) ELSE read_at END,
            error_message = COALESCE(?, error_message),
            updated_at = ?
        WHERE tenant_id = ? AND meta_message_id = ?`,
-      [newStatus, newStatus, newStatus, now, newStatus, now, errorStr, now, tenantId, metaMessageId]
+      [
+        newStatus,
+        newStatus,
+        newStatus,
+        newStatus,
+        newStatus,
+        newStatus,
+        now,
+        newStatus,
+        now,
+        errorStr,
+        now,
+        tenantId,
+        metaMessageId,
+      ]
     );
 
     // 3. Recalculate parent campaign delivery/read/failed metrics if matched
