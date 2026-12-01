@@ -2,18 +2,17 @@
 
 import React, { useEffect, useState } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
-import RevenueRiskCard from '@/components/dashboard/RevenueRiskCard';
 import StatCards from '@/components/dashboard/StatCards';
 import CommunicationActivitySection from '@/components/dashboard/CommunicationActivitySection';
 import { StatCardSkeleton } from '@/components/ui/Skeleton';
 import { api } from '@/lib/apiClient';
-import { DashboardStats, RevenueRiskData } from '@/lib/types';
+import { DashboardStats } from '@/lib/types';
 import {
   MessageSquare,
   ArrowRight,
-  Clock,
   Flame,
-  CheckCircle2,
+  Users,
+  Megaphone,
   Table,
   List,
 } from 'lucide-react';
@@ -21,19 +20,17 @@ import Link from 'next/link';
 
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [revenueRisk, setRevenueRisk] = useState<RevenueRiskData | null>(null);
   const [loading, setLoading] = useState(true);
   const [oppViewMode, setOppViewMode] = useState<'table' | 'list'>('table');
 
   useEffect(() => {
-    Promise.all([
-      api.get<DashboardStats>('/dashboard/stats').catch(() => null),
-      api.get<RevenueRiskData>('/dashboard/revenue-risk').catch(() => null),
-    ]).then(([statsRes, riskRes]) => {
-      if (statsRes) setStats(statsRes);
-      if (riskRes) setRevenueRisk(riskRes);
-      setLoading(false);
-    });
+    api
+      .get<DashboardStats>('/dashboard/stats')
+      .then((statsRes) => {
+        if (statsRes) setStats(statsRes);
+      })
+      .catch(() => null)
+      .finally(() => setLoading(false));
   }, []);
 
   const opportunitiesList = [
@@ -43,7 +40,6 @@ export default function DashboardPage() {
       score: 85,
       snippet: 'Can you make it ₹17,800 if we confirm the purchase order today?',
       status: '🟢 23h 45m left',
-      deal: '₹44,50,000',
     },
     {
       name: 'Priya Sharma',
@@ -51,7 +47,6 @@ export default function DashboardPage() {
       score: 70,
       snippet: 'Please provide quotation for barcode scanners (50 sets).',
       status: '🟡 25m left',
-      deal: '₹12,50,000',
     },
     {
       name: 'Amit Patel',
@@ -59,14 +54,13 @@ export default function DashboardPage() {
       score: 60,
       snippet: 'Hi Amit, following up on our quotation for server rack setup.',
       status: '🔴 Window Closed',
-      deal: '₹5,92,000',
     },
   ];
 
   return (
     <AppLayout
-      title="Communication & Sales Dashboard"
-      subtitle="Real-time WhatsApp metrics, team queue distribution, and revenue risk intelligence"
+      title="WhatsApp Communication Dashboard"
+      subtitle="Real-time WhatsApp messaging metrics, queue distribution, and active customer conversations"
     >
       <div className="space-y-6">
         {/* Real WhatsApp Communication KPI Cards */}
@@ -88,17 +82,14 @@ export default function DashboardPage() {
           resolvedToday={stats?.communication?.resolved_today}
         />
 
-        {/* Flagship Revenue at Risk Intelligence Card */}
-        <RevenueRiskCard data={revenueRisk} />
-
-        {/* Secondary Grid: Pipeline Summary & Quick Actions */}
+        {/* Secondary Grid: Active Conversations & Quick Shortcuts */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Quick Actions & High Intent Leads */}
           <div className="lg:col-span-2 bg-white rounded-2xl p-6 border border-slate-200/80 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
               <div className="flex items-center gap-2">
                 <Flame className="w-4 h-4 text-rose-500" />
-                <h3 className="font-bold text-sm text-slate-900">Recent High-Intent WhatsApp Opportunities</h3>
+                <h3 className="font-bold text-sm text-slate-900">Recent High-Intent WhatsApp Conversations</h3>
               </div>
 
               <div className="flex items-center gap-2">
@@ -130,10 +121,10 @@ export default function DashboardPage() {
                   </button>
                 </div>
 
-                <a href="/inbox" className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
+                <Link href="/inbox" className="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
                   <span>Inbox</span>
                   <ArrowRight className="w-3.5 h-3.5" />
-                </a>
+                </Link>
               </div>
             </div>
 
@@ -147,7 +138,6 @@ export default function DashboardPage() {
                       <th className="py-2.5 px-3">Intent Score</th>
                       <th className="py-2.5 px-3">Recent Message Snippet</th>
                       <th className="py-2.5 px-3">24h Window</th>
-                      <th className="py-2.5 px-3">Opportunity</th>
                       <th className="py-2.5 px-3 text-right">Action</th>
                     </tr>
                   </thead>
@@ -166,16 +156,12 @@ export default function DashboardPage() {
                           </span>
                         </td>
 
-                        <td className="py-2.5 px-3 text-slate-600 max-w-[200px] truncate">
+                        <td className="py-2.5 px-3 text-slate-600 max-w-[240px] truncate">
                           &ldquo;{item.snippet}&rdquo;
                         </td>
 
                         <td className="py-2.5 px-3 font-semibold text-[11px]">
                           {item.status}
-                        </td>
-
-                        <td className="py-2.5 px-3 font-black text-emerald-600">
-                          {item.deal}
                         </td>
 
                         <td className="py-2.5 px-3 text-right">
@@ -209,8 +195,14 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="text-right space-y-1 shrink-0">
-                      <div className="text-xs font-black text-emerald-600">{item.deal}</div>
                       <div className="text-[10px] font-bold text-slate-500">{item.status}</div>
+                      <Link
+                        href="/inbox"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 hover:text-emerald-700"
+                      >
+                        <span>Open Chat</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </Link>
                     </div>
                   </div>
                 ))}
@@ -226,7 +218,7 @@ export default function DashboardPage() {
               </h3>
 
               <div className="mt-4 space-y-2.5">
-                <a
+                <Link
                   href="/inbox"
                   className="p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 hover:text-emerald-900 transition border border-slate-200/70 flex items-center justify-between group"
                 >
@@ -240,39 +232,39 @@ export default function DashboardPage() {
                     </div>
                   </div>
                   <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600" />
-                </a>
+                </Link>
 
-                <a
-                  href="/pipeline"
-                  className="p-3 rounded-xl bg-slate-50 hover:bg-purple-50 hover:text-purple-900 transition border border-slate-200/70 flex items-center justify-between group"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 bg-purple-500/10 text-purple-600 rounded-lg group-hover:bg-purple-500 group-hover:text-white transition">
-                      <Flame className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">Sales Pipeline</div>
-                      <div className="text-[10px] text-slate-500">Table & Kanban deal tracker</div>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-purple-600" />
-                </a>
-
-                <a
-                  href="/tasks"
+                <Link
+                  href="/contacts"
                   className="p-3 rounded-xl bg-slate-50 hover:bg-blue-50 hover:text-blue-900 transition border border-slate-200/70 flex items-center justify-between group"
                 >
                   <div className="flex items-center gap-2.5">
                     <div className="p-2 bg-blue-500/10 text-blue-600 rounded-lg group-hover:bg-blue-500 group-hover:text-white transition">
-                      <Clock className="w-4 h-4" />
+                      <Users className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-slate-900">Follow-Up Engine</div>
-                      <div className="text-[10px] text-slate-500">Overdue & scheduled tasks</div>
+                      <div className="text-xs font-bold text-slate-900">Contacts Directory</div>
+                      <div className="text-[10px] text-slate-500">Created & allotted contacts</div>
                     </div>
                   </div>
                   <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600" />
-                </a>
+                </Link>
+
+                <Link
+                  href="/campaigns"
+                  className="p-3 rounded-xl bg-slate-50 hover:bg-purple-50 hover:text-purple-900 transition border border-slate-200/70 flex items-center justify-between group"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-purple-500/10 text-purple-600 rounded-lg group-hover:bg-purple-500 group-hover:text-white transition">
+                      <Megaphone className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">WhatsApp Campaigns</div>
+                      <div className="text-[10px] text-slate-500">Broadcast approved templates</div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-purple-600" />
+                </Link>
               </div>
             </div>
 

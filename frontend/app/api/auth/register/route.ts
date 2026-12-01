@@ -68,7 +68,6 @@ export async function POST(request: Request) {
       'view_all_chats',
       'manage_contacts',
       'delete_contacts',
-      'manage_deals',
       'manage_team',
       'manage_settings',
       'send_templates',
@@ -84,32 +83,7 @@ export async function POST(request: Request) {
       );
       const tenantId = tenantRes.insertId;
 
-      // 2. Create default Pipeline & Stages
-      const [pipeRes]: any = await conn.execute(
-        `INSERT INTO pipelines (tenant_id, name, is_default, created_at, updated_at)
-         VALUES (?, 'Standard Sales Pipeline', 1, ?, ?)`,
-        [tenantId, now, now]
-      );
-      const pipelineId = pipeRes.insertId;
-
-      const stages = [
-        { name: 'New Lead', order: 1, color: '#3B82F6' },
-        { name: 'Qualified', order: 2, color: '#6366F1' },
-        { name: 'Quotation Sent', order: 3, color: '#F59E0B' },
-        { name: 'Negotiation', order: 4, color: '#EC4899' },
-        { name: 'Won', order: 5, color: '#10B981' },
-        { name: 'Lost', order: 6, color: '#EF4444' },
-      ];
-
-      for (const st of stages) {
-        await conn.execute(
-          `INSERT INTO pipeline_stages (tenant_id, pipeline_id, name, \`order\`, color, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [tenantId, pipelineId, st.name, st.order, st.color, now, now]
-        );
-      }
-
-      // 3. Attach default starter plan subscription
+      // 2. Attach default starter plan subscription
       const [planRows]: any = await conn.execute(
         "SELECT id FROM plans WHERE slug = 'starter' OR slug = 'free' LIMIT 1"
       );
@@ -157,7 +131,6 @@ export async function POST(request: Request) {
             'view_all_chats',
             'manage_contacts',
             'delete_contacts',
-            'manage_deals',
             'manage_team',
             'manage_settings',
             'send_templates',

@@ -9,8 +9,6 @@ import {
   LayoutDashboard,
   MessageSquare,
   Users,
-  Kanban,
-  CheckSquare,
   Megaphone,
   FileCode,
   ShieldAlert,
@@ -201,36 +199,6 @@ export default function Sidebar() {
           <div className="flex items-center gap-2.5">
             <FileCode className={`w-4 h-4 ${pathname.startsWith('/templates') ? 'text-emerald-400' : 'text-slate-400'}`} />
             <span>Templates</span>
-          </div>
-        </Link>
-
-        {/* Pipeline */}
-        <Link
-          href="/pipeline"
-          className={`flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-all ${
-            pathname.startsWith('/pipeline')
-              ? 'bg-emerald-500/15 text-emerald-400 font-semibold border border-emerald-500/20 shadow-sm'
-              : 'hover:bg-slate-800/80 hover:text-white'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            <Kanban className={`w-4 h-4 ${pathname.startsWith('/pipeline') ? 'text-emerald-400' : 'text-slate-400'}`} />
-            <span>Pipeline</span>
-          </div>
-        </Link>
-
-        {/* Tasks */}
-        <Link
-          href="/tasks"
-          className={`flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-all ${
-            pathname.startsWith('/tasks')
-              ? 'bg-emerald-500/15 text-emerald-400 font-semibold border border-emerald-500/20 shadow-sm'
-              : 'hover:bg-slate-800/80 hover:text-white'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            <CheckSquare className={`w-4 h-4 ${pathname.startsWith('/tasks') ? 'text-emerald-400' : 'text-slate-400'}`} />
-            <span>Tasks</span>
           </div>
         </Link>
 

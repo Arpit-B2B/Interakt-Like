@@ -10,7 +10,6 @@ import {
   Check,
   CheckCheck,
   User,
-  PlusCircle,
   Users,
   PanelRightClose,
   PanelRightOpen,
@@ -51,8 +50,6 @@ interface Props {
   onSendMessage: (text: string, type: string, file?: File | null, metadata?: any) => Promise<void>;
   onSendNote: (text: string) => Promise<void>;
   onStatusChange: (status: string) => Promise<void>;
-  onOpenDealModal: () => void;
-  onOpenTaskModal: () => void;
   onRefreshConversation?: () => void;
   showCustomerPanel?: boolean;
   onToggleCustomerPanel?: () => void;
@@ -66,8 +63,6 @@ export default function ChatWindow({
   onSendMessage,
   onSendNote,
   onStatusChange,
-  onOpenDealModal,
-  onOpenTaskModal,
   onRefreshConversation,
   showCustomerPanel = true,
   onToggleCustomerPanel,
@@ -389,24 +384,6 @@ export default function ChatWindow({
           </select>
 
           <button
-            onClick={onOpenDealModal}
-            className="h-7 px-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 rounded-lg text-[11px] font-semibold transition flex items-center gap-1"
-            title="Create Deal"
-          >
-            <PlusCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span className="hidden md:inline">Deal</span>
-          </button>
-
-          <button
-            onClick={onOpenTaskModal}
-            className="h-7 px-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 rounded-lg text-[11px] font-semibold transition flex items-center gap-1"
-            title="Schedule Follow-up"
-          >
-            <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <span className="hidden md:inline">Task</span>
-          </button>
-
-          <button
             type="button"
             onClick={() => setShowStarredOnly((prev) => !prev)}
             className={`h-7 px-2 rounded-lg text-[11px] font-semibold transition flex items-center gap-1 border ${
@@ -475,12 +452,9 @@ export default function ChatWindow({
                 Window closing in <strong>{waWindow.time_remaining_formatted}</strong>
               </span>
             </div>
-            <button
-              onClick={onOpenTaskModal}
-              className="text-[10px] bg-amber-600 hover:bg-amber-700 text-white font-semibold px-2 py-0.5 rounded shrink-0"
-            >
-              Urgent Follow-Up
-            </button>
+            <span className="text-[10px] text-amber-700 font-medium shrink-0 hidden sm:inline">
+              Reply now to keep window open
+            </span>
           </div>
         ) : (
           <div className="px-3.5 py-1 bg-rose-50/95 border-b border-rose-200 text-rose-900 flex items-center justify-between gap-2 text-[11px]">

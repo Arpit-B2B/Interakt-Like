@@ -96,8 +96,6 @@ export async function POST(request: Request) {
         lead_score: contact.lead_score,
         lead_category: contact.lead_category,
         tags: [],
-        deals: [],
-        tasks: [],
       },
     });
   } catch (error: any) {

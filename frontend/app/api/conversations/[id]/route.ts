@@ -52,21 +52,6 @@ export async function GET(
       [contact?.id || 0]
     );
 
-    // Fetch deals
-    const deals = await query<any>(
-      `SELECT d.*, s.name as stage_name, s.color as stage_color
-       FROM deals d
-       JOIN pipeline_stages s ON d.stage_id = s.id
-       WHERE d.contact_id = ? AND d.tenant_id = ?`,
-      [contact?.id || 0, user.tenant_id]
-    );
-
-    // Fetch tasks
-    const tasks = await query<any>(
-      'SELECT * FROM tasks WHERE contact_id = ? AND tenant_id = ? ORDER BY due_date ASC',
-      [contact?.id || 0, user.tenant_id]
-    );
-
     // Fetch assigned user
     let assignedUser = null;
     if (conversation.assigned_user_id) {
@@ -129,11 +114,6 @@ export async function GET(
             opt_in_updated_at: toIsoString(contact.opt_in_updated_at),
             opt_out_reason: contact.opt_out_reason || null,
             tags,
-            deals: deals.map((d) => ({
-              ...d,
-              stage: { id: d.stage_id, name: d.stage_name, color: d.stage_color },
-            })),
-            tasks,
           }
         : null,
     });

@@ -15,7 +15,6 @@ export async function GET(request: Request) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const todayStr = today.toISOString().slice(0, 19).replace('T', ' ');
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
     // 1. WhatsApp Communication Real Metrics
     const totalConvRow = await queryOne<{ count: number }>(
@@ -123,7 +122,7 @@ export async function GET(request: Request) {
       });
     }
 
-    // 4. CRM & Pipeline Metrics
+    // 4. CRM Contact Metrics
     const leadsRow = await queryOne<{ count: number }>(
       "SELECT COUNT(*) as count FROM contacts WHERE tenant_id = ? AND status = 'lead'",
       [tenantId]
@@ -132,29 +131,6 @@ export async function GET(request: Request) {
       "SELECT COUNT(*) as count FROM contacts WHERE tenant_id = ? AND status = 'customer'",
       [tenantId]
     );
-    const openDealsRow = await queryOne<{ count: number; val: number }>(
-      "SELECT COUNT(*) as count, COALESCE(SUM(value), 0) as val FROM deals WHERE tenant_id = ? AND status = 'open'",
-      [tenantId]
-    );
-    const wonDealsRow = await queryOne<{ count: number; val: number }>(
-      "SELECT COUNT(*) as count, COALESCE(SUM(value), 0) as val FROM deals WHERE tenant_id = ? AND status = 'won'",
-      [tenantId]
-    );
-
-    const followUpsTodayRow = await queryOne<{ count: number }>(
-      "SELECT COUNT(*) as count FROM tasks WHERE tenant_id = ? AND type = 'follow_up' AND status = 'pending' AND DATE(due_date) = CURDATE()",
-      [tenantId]
-    );
-    const overdueFollowUpsRow = await queryOne<{ count: number }>(
-      "SELECT COUNT(*) as count FROM tasks WHERE tenant_id = ? AND type = 'follow_up' AND status = 'pending' AND due_date < ?",
-      [tenantId, nowStr]
-    );
-
-    const wonDealsCount = wonDealsRow?.count || 0;
-    const conversionRate =
-      totalConversations > 0
-        ? `${Math.round((wonDealsCount / totalConversations) * 1000) / 10}%`
-        : '0%';
 
     return NextResponse.json({
       communication: {
@@ -176,18 +152,9 @@ export async function GET(request: Request) {
       crm: {
         leads: leadsRow?.count || 0,
         customers: customersRow?.count || 0,
-        open_deals: openDealsRow?.count || 0,
-        won_deals: wonDealsCount,
-        won_revenue: Number(wonDealsRow?.val || 0),
-        pipeline_value: Number(openDealsRow?.val || 0),
-      },
-      tasks: {
-        follow_ups_today: followUpsTodayRow?.count || 0,
-        overdue_follow_ups: overdueFollowUpsRow?.count || 0,
       },
       metrics: {
         avg_response_time: '3m 15s',
-        conversion_rate: conversionRate,
       },
     });
   } catch (error: any) {

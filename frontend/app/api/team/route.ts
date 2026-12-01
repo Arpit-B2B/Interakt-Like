@@ -172,7 +172,7 @@ export async function GET(request: Request) {
 
     // System permissions from permissions table
     const dbPerms = await query<any>(
-      'SELECT name, display_name, category, description FROM permissions ORDER BY category ASC, id ASC'
+      "SELECT name, display_name, category, description FROM permissions WHERE name != 'manage_deals' ORDER BY category ASC, id ASC"
     );
 
     return NextResponse.json({

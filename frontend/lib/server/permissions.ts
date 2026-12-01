@@ -25,12 +25,6 @@ export const SYSTEM_PERMISSIONS: SystemPermission[] = [
     description: 'Can permanently delete customer contact records from workspace.',
   },
   {
-    key: 'manage_deals',
-    name: 'Manage Sales Deals & Pipelines',
-    category: 'Sales Pipeline',
-    description: 'Can create deals, move stages on the Kanban board, and close deals.',
-  },
-  {
     key: 'manage_team',
     name: 'Manage Team Members & Teams',
     category: 'Team & Roles',

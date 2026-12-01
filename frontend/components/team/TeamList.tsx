@@ -867,7 +867,7 @@ export default function TeamList({ members, onRefresh }: Props) {
                       type="button"
                       onClick={() => {
                         setRoleMode('new');
-                        setSelectedPermissions(['manage_contacts', 'manage_deals']);
+                        setSelectedPermissions(['manage_contacts', 'send_templates']);
                       }}
                       className={`px-3 py-1 rounded-md font-bold transition flex items-center gap-1 ${
                         roleMode === 'new'

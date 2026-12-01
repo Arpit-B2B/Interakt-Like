@@ -203,7 +203,6 @@ export async function getAuthContext(request: Request | NextRequest): Promise<Au
         'view_all_chats',
         'manage_contacts',
         'delete_contacts',
-        'manage_deals',
         'manage_team',
         'manage_settings',
         'send_templates',
@@ -211,9 +210,9 @@ export async function getAuthContext(request: Request | NextRequest): Promise<Au
         'manage_roles',
       ];
     } else if (userRow.role === 'manager' || userRow.role === 'Sales LM' || userRow.role === 'Purchase LM' || userRow.role === 'Operations Head') {
-      permissions = ['view_all_chats', 'manage_contacts', 'manage_deals', 'send_templates', 'view_reports'];
+      permissions = ['view_all_chats', 'manage_contacts', 'send_templates', 'view_reports'];
     } else {
-      permissions = ['manage_contacts', 'manage_deals', 'send_templates'];
+      permissions = ['manage_contacts', 'send_templates'];
     }
   }
 

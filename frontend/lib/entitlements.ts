@@ -12,7 +12,7 @@ export type FeatureKey =
 /**
  * Check if the tenant's current plan entitles access to a specific feature.
  * Free: Basic shared inbox, single agent, standard templates.
- * Pro: Multi-agent, quick replies, campaigns, sales pipeline, reports.
+ * Pro: Multi-agent, quick replies, campaigns, reports.
  * Premium: All features including AI intelligence, automations, audit logs, unlimited seats.
  */
 export function hasEntitlement(

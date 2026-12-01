@@ -50,19 +50,6 @@ export async function GET(
       [contact.id]
     );
 
-    const deals = await query<any>(
-      `SELECT d.*, s.name as stage_name, s.color as stage_color
-       FROM deals d
-       JOIN pipeline_stages s ON d.stage_id = s.id
-       WHERE d.contact_id = ? AND d.tenant_id = ?`,
-      [contact.id, user.tenant_id]
-    );
-
-    const tasks = await query<any>(
-      'SELECT * FROM tasks WHERE contact_id = ? AND tenant_id = ? ORDER BY due_date ASC',
-      [contact.id, user.tenant_id]
-    );
-
     const conversations = await query<any>(
       `SELECT cv.*, u.id as u_id, u.name as u_name
        FROM conversations cv
@@ -78,11 +65,6 @@ export async function GET(
       last_interaction_at: toIsoString(contact.last_interaction_at),
       tags,
       owner: contact.u_id ? { id: contact.u_id, name: contact.u_name } : null,
-      deals: deals.map((d) => ({
-        ...d,
-        stage: { id: d.stage_id, name: d.stage_name, color: d.stage_color },
-      })),
-      tasks: tasks.map((t) => ({ ...t, due_date: toIsoString(t.due_date) })),
       conversations: conversations.map((cv) => ({
         ...cv,
         last_message_at: toIsoString(cv.last_message_at),

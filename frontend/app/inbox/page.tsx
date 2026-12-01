@@ -5,8 +5,6 @@ import AppLayout from '@/components/layout/AppLayout';
 import ConversationList from '@/components/inbox/ConversationList';
 import ChatWindow from '@/components/inbox/ChatWindow';
 import Customer360Panel from '@/components/inbox/Customer360Panel';
-import CreateDealModal from '@/components/inbox/CreateDealModal';
-import CreateTaskModal from '@/components/inbox/CreateTaskModal';
 import { api } from '@/lib/apiClient';
 import { Conversation, Message, StarredMessage } from '@/lib/types';
 
@@ -23,9 +21,7 @@ export default function InboxPage() {
   const [selectedSubordinate, setSelectedSubordinate] = useState<number | null>(null);
   const [stats, setStats] = useState<{ personal_count?: number; team_count?: number }>({});
 
-  // Modals & Panels (Customer 360 closed by default to give maximum chat space)
-  const [isDealModalOpen, setIsDealModalOpen] = useState(false);
-  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  // Customer 360 panel closed by default to maximize chat space
   const [showCustomerPanel, setShowCustomerPanel] = useState(false);
 
   const fetchConversations = async () => {
@@ -153,11 +149,6 @@ export default function InboxPage() {
     fetchConversations();
   };
 
-  const handleCompleteTask = async (taskId: number) => {
-    await api.put(`/tasks/${taskId}/status`, { status: 'completed' });
-    if (selectedConv) handleSelectConversation(selectedConv);
-  };
-
   const handleSelectStarredMessage = async (starred: StarredMessage) => {
     const existing = conversations.find((c) => c.id === starred.conversation_id);
     if (existing) {
@@ -205,7 +196,7 @@ export default function InboxPage() {
   return (
     <AppLayout
       title="WhatsApp Inbox"
-      subtitle="Real-time customer chats, 24-hour service window & CRM pipeline"
+      subtitle="Real-time customer chats & 24-hour WhatsApp service window"
       compact
     >
       <div className="h-[calc(100vh-5.25rem)] bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden flex">
@@ -234,8 +225,6 @@ export default function InboxPage() {
           onSendMessage={handleSendMessage}
           onSendNote={handleSendNote}
           onStatusChange={handleStatusChange}
-          onOpenDealModal={() => setIsDealModalOpen(true)}
-          onOpenTaskModal={() => setIsTaskModalOpen(true)}
           showCustomerPanel={showCustomerPanel}
           onToggleCustomerPanel={() => setShowCustomerPanel(!showCustomerPanel)}
           scrollToMessageId={scrollToMessageId}
@@ -247,15 +236,12 @@ export default function InboxPage() {
           }}
         />
 
-        {/* Right Pane: Customer 360 CRM Panel (Compact & Toggleable) */}
+        {/* Right Pane: Customer 360 Panel (Compact & Toggleable) */}
         {showCustomerPanel && (
           <Customer360Panel
             conversation={selectedConv}
             customerData={customerData}
             onClose={() => setShowCustomerPanel(false)}
-            onOpenDealModal={() => setIsDealModalOpen(true)}
-            onOpenTaskModal={() => setIsTaskModalOpen(true)}
-            onCompleteTask={handleCompleteTask}
             onOptStatusUpdated={() => {
               if (selectedConv) handleSelectConversation(selectedConv);
               fetchConversations();
@@ -263,32 +249,6 @@ export default function InboxPage() {
           />
         )}
       </div>
-
-      {/* Direct CRM Action Modals */}
-      {selectedConv && (
-        <>
-          <CreateDealModal
-            isOpen={isDealModalOpen}
-            onClose={() => setIsDealModalOpen(false)}
-            contactId={selectedConv.contact.id}
-            contactName={selectedConv.contact.name}
-            onSuccess={() => {
-              handleSelectConversation(selectedConv);
-              fetchConversations();
-            }}
-          />
-
-          <CreateTaskModal
-            isOpen={isTaskModalOpen}
-            onClose={() => setIsTaskModalOpen(false)}
-            contactId={selectedConv.contact.id}
-            contactName={selectedConv.contact.name}
-            onSuccess={() => {
-              handleSelectConversation(selectedConv);
-            }}
-          />
-        </>
-      )}
     </AppLayout>
   );
 }
