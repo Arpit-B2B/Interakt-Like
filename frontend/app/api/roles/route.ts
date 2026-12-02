@@ -28,13 +28,15 @@ export async function GET(request: NextRequest) {
     }
 
     const roles = await query<any>(
-      `SELECT r.*, COUNT(DISTINCT ur.user_id) as user_count
+      `SELECT r.*,
+              (SELECT COUNT(DISTINCT ur.user_id)
+               FROM user_roles ur
+               JOIN users u ON u.id = ur.user_id
+               WHERE ur.role_id = r.id AND u.tenant_id = ?) as user_count
        FROM roles r
-       LEFT JOIN user_roles ur ON r.id = ur.role_id
        WHERE r.tenant_id = ? OR r.tenant_id IS NULL
-       GROUP BY r.id
        ORDER BY r.is_system DESC, r.id ASC`,
-      [user.tenant_id]
+      [user.tenant_id, user.tenant_id]
     );
 
     const roleIds = roles.map((r) => r.id);

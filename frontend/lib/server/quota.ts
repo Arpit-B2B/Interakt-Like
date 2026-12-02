@@ -245,24 +245,32 @@ async function queryPeriodLeaderboard(
        u.email,
        u.role,
        t.name AS department,
-       COALESCE(SUM(CASE WHEN m.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS total_sent,
-       COALESCE(SUM(CASE WHEN m.message_type = 'template' THEN 1 ELSE 0 END), 0) AS template_messages,
-       COUNT(DISTINCT CASE WHEN m.message_type = 'template' THEN m.conversation_id ELSE NULL END) AS unique_quota_used,
-       COALESCE(SUM(CASE WHEN m.message_type != 'template' THEN 1 ELSE 0 END), 0) AS reply_messages
+       COALESCE(stats.total_sent, 0) AS total_sent,
+       COALESCE(stats.template_messages, 0) AS template_messages,
+       COALESCE(stats.unique_quota_used, 0) AS unique_quota_used,
+       COALESCE(stats.reply_messages, 0) AS reply_messages
      FROM users u
      LEFT JOIN teams t ON u.team_id = t.id
-     LEFT JOIN messages m
-       ON m.sender_id = u.id
-       AND m.tenant_id = u.tenant_id
-       AND m.direction = 'outbound'
-       AND m.is_internal_note = 0
-       AND (m.status IS NULL OR m.status != 'failed')
-       AND m.created_at >= ?
+     LEFT JOIN (
+       SELECT
+         m.sender_id,
+         COUNT(*) AS total_sent,
+         SUM(CASE WHEN m.message_type = 'template' THEN 1 ELSE 0 END) AS template_messages,
+         COUNT(DISTINCT CASE WHEN m.message_type = 'template' THEN m.conversation_id ELSE NULL END) AS unique_quota_used,
+         SUM(CASE WHEN m.message_type != 'template' THEN 1 ELSE 0 END) AS reply_messages
+       FROM messages m
+       WHERE m.tenant_id = ?
+         AND m.sender_id IS NOT NULL
+         AND m.direction = 'outbound'
+         AND m.is_internal_note = 0
+         AND (m.status IS NULL OR m.status != 'failed')
+         AND m.created_at >= ?
+       GROUP BY m.sender_id
+     ) stats ON stats.sender_id = u.id
      WHERE u.tenant_id = ? AND u.status = 'active'
-     GROUP BY u.id, u.name, u.email, u.role, t.name
      ORDER BY total_sent DESC, unique_quota_used DESC, u.name ASC
      LIMIT 10`,
-    [startUtc, tenantId]
+    [tenantId, startUtc, tenantId]
   );
 
   return rows.map((row: any) => ({

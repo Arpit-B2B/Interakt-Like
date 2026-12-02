@@ -20,10 +20,11 @@ export async function GET(request: NextRequest) {
     let sql = `
       SELECT cg.id, cg.tenant_id, cg.name, cg.description, cg.color,
              cg.created_at, cg.updated_at,
-             COUNT(DISTINCT CASE WHEN c.id IS NOT NULL THEN c.id END) as member_count
+             (SELECT COUNT(DISTINCT c.id)
+              FROM contact_group_members cgm
+              JOIN contacts c ON cgm.contact_id = c.id
+              WHERE cgm.group_id = cg.id AND c.tenant_id = ? AND ${visibility.sql}) as member_count
       FROM contact_groups cg
-      LEFT JOIN contact_group_members cgm ON cg.id = cgm.group_id
-      LEFT JOIN contacts c ON cgm.contact_id = c.id AND c.tenant_id = ? AND ${visibility.sql}
       WHERE cg.tenant_id = ?
     `;
     const params: any[] = [user.tenant_id, ...visibility.params, user.tenant_id];
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
       params.push(`%${search}%`, `%${search}%`);
     }
 
-    sql += ' GROUP BY cg.id ORDER BY cg.name ASC';
+    sql += ' ORDER BY cg.name ASC';
 
     const groups = await query<any>(sql, params);
 

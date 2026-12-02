@@ -441,7 +441,7 @@ export async function ensureSystemAdminAvailable(
   let sql = `
     SELECT COUNT(DISTINCT u.id) as count
     FROM users u
-    LEFT JOIN user_roles ur ON u.id = ur.role_id
+    LEFT JOIN user_roles ur ON u.id = ur.user_id
     WHERE u.tenant_id = ?
       AND (ur.role_id = ? OR u.role = 'System Admin' /* OR u.role = 'super_admin' OR u.role = 'tenant_admin' - in-house only */)
       AND u.status = 'active'

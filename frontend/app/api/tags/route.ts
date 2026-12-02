@@ -16,9 +16,10 @@ export async function GET(request: NextRequest) {
 
     let sql = `
       SELECT t.id, t.tenant_id, t.name, t.color, t.created_at, t.updated_at,
-             COUNT(DISTINCT ct.contact_id) as contact_count
+             (SELECT COUNT(DISTINCT ct.contact_id)
+              FROM contact_tags ct
+              WHERE ct.tag_id = t.id AND ct.tenant_id = t.tenant_id) as contact_count
       FROM tags t
-      LEFT JOIN contact_tags ct ON t.id = ct.tag_id AND ct.tenant_id = t.tenant_id
       WHERE t.tenant_id = ?
     `;
     const params: any[] = [user.tenant_id];
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
       params.push(`%${search}%`);
     }
 
-    sql += ' GROUP BY t.id ORDER BY t.name ASC';
+    sql += ' ORDER BY t.name ASC';
 
     const rows = await query<any>(sql, params);
 
