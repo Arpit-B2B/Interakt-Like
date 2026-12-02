@@ -1,13 +1,7 @@
-const mysql = require('mysql2/promise');
+const { createDbConnection } = require('./_db');
 
 async function migrate() {
-  const conn = await mysql.createConnection({
-    host: '127.0.0.1',
-    port: 3306,
-    user: 'root',
-    password: '',
-    database: 'inerakt_saas',
-  });
+  const conn = await createDbConnection();
 
   console.log('Connected to inerakt_saas for RBAC migration...');
 
@@ -256,18 +250,24 @@ async function migrate() {
   }
   console.log('✓ Six initial roles seeded with default permissions for all tenants');
 
-  // 9. Map admin user to System Admin
+  // 9. Map seeded admin user (if present) to System Admin
   const [adminRole] = await conn.query("SELECT id FROM roles WHERE name = 'System Admin' LIMIT 1");
   if (adminRole.length > 0) {
     const adminRoleId = adminRole[0].id;
-    // Map Vikram Malhotra (Admin)
-    await conn.execute("UPDATE users SET role = 'System Admin', role_id = ? WHERE id = 2", [adminRoleId]);
-    await conn.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (2, ?)', [adminRoleId]);
-    console.log('✓ User 2 (admin@abctech.com) mapped to System Admin role');
+    const [adminUsers] = await conn.query("SELECT id FROM users WHERE email = 'admin@abctech.com' LIMIT 1");
+    if (adminUsers.length > 0) {
+      const adminId = adminUsers[0].id;
+      await conn.execute("UPDATE users SET role = 'System Admin', role_id = ? WHERE id = ?", [adminRoleId, adminId]);
+      await conn.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)', [adminId, adminRoleId]);
+      console.log(`✓ Admin user #${adminId} (admin@abctech.com) mapped to System Admin role`);
+    }
   }
 
   await conn.end();
   console.log('RBAC Migration completed successfully!');
 }
 
-migrate().catch(console.error);
+migrate().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

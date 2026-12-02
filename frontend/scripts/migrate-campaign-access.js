@@ -1,4 +1,4 @@
-const mysql = require('mysql2/promise');
+const { createDbConnection } = require('./_db');
 
 /**
  * Migration:
@@ -6,13 +6,7 @@ const mysql = require('mysql2/promise');
  * so System Admin / Admin users can enable or disable Campaign & Contact Group access per user.
  */
 async function migrate() {
-  const conn = await mysql.createConnection({
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: Number(process.env.DB_PORT || 3306),
-    user: process.env.DB_USERNAME || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_DATABASE || 'inerakt_saas',
-  });
+  const conn = await createDbConnection();
 
   try {
     console.log('Checking users.can_send_campaigns column...');

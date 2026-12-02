@@ -1,13 +1,7 @@
-const mysql = require('mysql2/promise');
+const { createDbConnection } = require('./_db');
 
 async function migrate() {
-  const conn = await mysql.createConnection({
-    host: '127.0.0.1',
-    port: 3306,
-    user: 'root',
-    password: '',
-    database: 'inerakt_saas',
-  });
+  const conn = await createDbConnection();
 
   console.log('--- Starting Migration: Contact Groups, Campaigns & RBAC Enhancements ---');
 
@@ -167,17 +161,24 @@ async function migrate() {
     console.log('✓ Seeded 3 sample contact groups with members');
   }
 
-  // 6. Ensure User 3 (agent@abctech.com) is properly mapped to 'Sales Exec'
+  // 6. Ensure seeded agent user (if present) is mapped to 'Sales Exec'
   const [salesExecRole] = await conn.query("SELECT id FROM roles WHERE name = 'Sales Exec' LIMIT 1");
   if (salesExecRole.length > 0) {
     const roleId = salesExecRole[0].id;
-    await conn.execute("UPDATE users SET role = 'Sales Exec', role_id = ? WHERE id = 3", [roleId]);
-    await conn.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (3, ?)', [roleId]);
-    console.log("✓ User 3 (agent@abctech.com) mapped to 'Sales Exec' role");
+    const [agentUsers] = await conn.query("SELECT id FROM users WHERE email = 'agent@abctech.com' LIMIT 1");
+    if (agentUsers.length > 0) {
+      const agentId = agentUsers[0].id;
+      await conn.execute("UPDATE users SET role = 'Sales Exec', role_id = ? WHERE id = ?", [roleId, agentId]);
+      await conn.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)', [agentId, roleId]);
+      console.log(`✓ User #${agentId} (agent@abctech.com) mapped to 'Sales Exec' role`);
+    }
   }
 
   await conn.end();
   console.log('--- Migration completed successfully! ---');
 }
 
-migrate().catch(console.error);
+migrate().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

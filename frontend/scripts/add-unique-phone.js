@@ -1,11 +1,7 @@
-const mysql = require('mysql2/promise');
+const { createDbConnection } = require('./_db');
 
 async function main() {
-  const conn = await mysql.createConnection({
-    host: '127.0.0.1',
-    user: 'root',
-    database: 'inerakt_saas',
-  });
+  const conn = await createDbConnection();
 
   console.log('Connected to inerakt_saas');
 

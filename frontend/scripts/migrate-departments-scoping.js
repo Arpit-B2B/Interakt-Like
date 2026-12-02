@@ -1,4 +1,4 @@
-const mysql = require('mysql2/promise');
+const { createDbConnection } = require('./_db');
 
 /**
  * Migration:
@@ -8,13 +8,7 @@ const mysql = require('mysql2/promise');
  * 4. Ensure Sales & Purchase roles can create/send their own templates and have no admin/team edit privileges.
  */
 async function migrate() {
-  const conn = await mysql.createConnection({
-    host: '127.0.0.1',
-    port: 3306,
-    user: 'root',
-    password: '',
-    database: 'inerakt_saas',
-  });
+  const conn = await createDbConnection();
 
   try {
     console.log('Running departments & scoping migration...');
