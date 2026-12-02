@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, hasPermission, userCanAccessContact } from '@/lib/server/auth';
+import { requireAuth, hasPermission, userCanAccessContact, userCanManageGroups } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 import * as XLSX from 'xlsx';
 
@@ -237,10 +237,14 @@ export async function POST(request: NextRequest) {
     );
     const tagMap = new Map<string, number>(existingTags.map((t) => [t.name.toLowerCase(), t.id]));
 
-    const existingGroups = await query<{ id: number; name: string }>(
-      'SELECT id, name FROM contact_groups WHERE tenant_id = ?',
-      [user.tenant_id]
-    );
+    const allowGroups = userCanManageGroups(user);
+
+    const existingGroups = allowGroups
+      ? await query<{ id: number; name: string }>(
+          'SELECT id, name FROM contact_groups WHERE tenant_id = ?',
+          [user.tenant_id]
+        )
+      : [];
     const groupMap = new Map<string, number>(existingGroups.map((g) => [g.name.toLowerCase(), g.id]));
 
     for (const record of validRecords) {
@@ -307,26 +311,28 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Handle Group assignment
-      let targetGid = targetGroupId;
-      if (!targetGid && record.groupName) {
-        const lowerGrp = record.groupName.toLowerCase();
-        targetGid = groupMap.get(lowerGrp) || null;
-        if (!targetGid) {
-          const insGrp = await execute(
-            'INSERT INTO contact_groups (tenant_id, name, description, color, created_at, updated_at) VALUES (?, ?, ?, ?, NOW(), NOW())',
-            [user.tenant_id, record.groupName, 'Imported from contact CSV/XLSX', '#10B981']
-          );
-          targetGid = insGrp.insertId;
-          groupMap.set(lowerGrp, targetGid);
+      // Handle Group assignment (only when user has Campaign & Group access)
+      if (allowGroups) {
+        let targetGid = targetGroupId;
+        if (!targetGid && record.groupName) {
+          const lowerGrp = record.groupName.toLowerCase();
+          targetGid = groupMap.get(lowerGrp) || null;
+          if (!targetGid) {
+            const insGrp = await execute(
+              'INSERT INTO contact_groups (tenant_id, name, description, color, created_at, updated_at) VALUES (?, ?, ?, ?, NOW(), NOW())',
+              [user.tenant_id, record.groupName, 'Imported from contact CSV/XLSX', '#10B981']
+            );
+            targetGid = insGrp.insertId;
+            groupMap.set(lowerGrp, targetGid);
+          }
         }
-      }
 
-      if (targetGid) {
-        await execute(
-          'INSERT IGNORE INTO contact_group_members (tenant_id, group_id, contact_id, created_at) VALUES (?, ?, ?, NOW())',
-          [user.tenant_id, targetGid, contactId]
-        );
+        if (targetGid) {
+          await execute(
+            'INSERT IGNORE INTO contact_group_members (tenant_id, group_id, contact_id, created_at) VALUES (?, ?, ?, NOW())',
+            [user.tenant_id, targetGid, contactId]
+          );
+        }
       }
     }
 

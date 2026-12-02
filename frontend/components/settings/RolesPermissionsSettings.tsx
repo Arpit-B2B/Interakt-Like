@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
+import { useAuth } from '@/context/AuthContext';
 import { Role, PermissionItem } from '@/lib/types';
 import {
   ShieldCheck,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 
 export default function RolesPermissionsSettings() {
+  const { refreshProfile } = useAuth();
   const [roles, setRoles] = useState<Role[]>([]);
   const [availablePermissions, setAvailablePermissions] = useState<PermissionItem[]>([]);
   const [selectedRole, setSelectedRole] = useState<Role | null>(null);
@@ -170,6 +172,7 @@ export default function RolesPermissionsSettings() {
             }
           : null
       );
+      await refreshProfile();
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Failed to update role permissions' });
     } finally {

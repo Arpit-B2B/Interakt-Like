@@ -8,11 +8,12 @@ import ImportContactsModal from '@/components/contacts/ImportContactsModal';
 import { api } from '@/lib/apiClient';
 import { Contact, User } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser } from '@/lib/department';
+import { isScopedDepartmentUser, canUserManageGroups } from '@/lib/department';
 
 export default function ContactsPage() {
   const { user } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
+  const canUseCampaigns = canUserManageGroups(user);
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [assignableUsers, setAssignableUsers] = useState<User[]>([]);
@@ -80,6 +81,7 @@ export default function ContactsPage() {
         optInFilter={optInFilter}
         setOptInFilter={setOptInFilter}
         isScoped={isScoped}
+        canUseCampaigns={canUseCampaigns}
         assignableUsers={assignableUsers}
         onAllotContact={handleAllotContact}
       />
@@ -95,6 +97,7 @@ export default function ContactsPage() {
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         onSuccess={fetchContacts}
+        canUseCampaigns={canUseCampaigns}
       />
     </AppLayout>
   );

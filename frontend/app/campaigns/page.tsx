@@ -3,10 +3,16 @@
 import React, { useState, useEffect } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import CampaignList from '@/components/campaigns/CampaignList';
+import CampaignAccessRestricted from '@/components/campaigns/CampaignAccessRestricted';
 import { api } from '@/lib/apiClient';
 import { Campaign } from '@/lib/types';
+import { useAuth } from '@/context/AuthContext';
+import { canUserSendCampaigns } from '@/lib/department';
 
 export default function CampaignsPage() {
+  const { user, isLoading: authLoading } = useAuth();
+  const canUseCampaigns = canUserSendCampaigns(user);
+
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [metrics, setMetrics] = useState({
     total_campaigns: 0,
@@ -40,8 +46,13 @@ export default function CampaignsPage() {
   };
 
   useEffect(() => {
+    if (authLoading || !user) return;
+    if (!canUseCampaigns) {
+      setLoading(false);
+      return;
+    }
     fetchCampaigns();
-  }, [searchTerm, statusFilter]);
+  }, [searchTerm, statusFilter, authLoading, canUseCampaigns]);
 
   const handleDeleteCampaign = async (campaign: Campaign) => {
     if (!confirm(`Are you sure you want to delete campaign "${campaign.name}"?`)) return;
@@ -68,17 +79,21 @@ export default function CampaignsPage() {
       title="WhatsApp Campaign Management"
       subtitle="Broadcast marketing & utility messages to segmented audiences using approved WhatsApp templates"
     >
-      <CampaignList
-        campaigns={campaigns}
-        metrics={metrics}
-        loading={loading}
-        searchTerm={searchTerm}
-        setSearchTerm={setSearchTerm}
-        statusFilter={statusFilter}
-        setStatusFilter={setStatusFilter}
-        onDeleteCampaign={handleDeleteCampaign}
-        onSendNow={handleSendNow}
-      />
+      {!canUseCampaigns ? (
+        <CampaignAccessRestricted featureName="WhatsApp Campaigns" />
+      ) : (
+        <CampaignList
+          campaigns={campaigns}
+          metrics={metrics}
+          loading={loading}
+          searchTerm={searchTerm}
+          setSearchTerm={setSearchTerm}
+          statusFilter={statusFilter}
+          setStatusFilter={setStatusFilter}
+          onDeleteCampaign={handleDeleteCampaign}
+          onSendNow={handleSendNow}
+        />
+      )}
     </AppLayout>
   );
 }

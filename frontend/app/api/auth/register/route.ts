@@ -16,6 +16,16 @@ function slugify(text: string): string {
 
 export async function POST(request: Request) {
   try {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      process.env.ALLOW_PUBLIC_REGISTRATION !== 'true'
+    ) {
+      return NextResponse.json(
+        { message: 'Public registration is disabled in production. Contact your workspace administrator.' },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
     const { company_name, industry, name, email, password } = body;
 

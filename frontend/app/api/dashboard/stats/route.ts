@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireAuth, isSystemAdmin } from '@/lib/server/auth';
 import { query, queryOne } from '@/lib/server/db';
+import { getDashboardQuotaAndUsage } from '@/lib/server/quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,8 @@ export async function GET(request: Request) {
     }
 
     const tenantId = authOrResponse.user.tenant_id;
+    const isAdminUser = isSystemAdmin(authOrResponse.user);
+    const tenantTimeZone = authOrResponse.tenant.settings?.timezone || 'Asia/Kolkata';
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const todayStr = today.toISOString().slice(0, 19).replace('T', ' ');
@@ -132,6 +135,13 @@ export async function GET(request: Request) {
       [tenantId]
     );
 
+    // 5. Daily WhatsApp Messaging Quota (all users) & Admin Usage Leaderboard (Admin only)
+    const { quota, quota_leaderboard } = await getDashboardQuotaAndUsage({
+      tenantId,
+      timeZone: tenantTimeZone,
+      includeLeaderboard: isAdminUser,
+    });
+
     return NextResponse.json({
       communication: {
         open_chats: openConversations,
@@ -142,6 +152,8 @@ export async function GET(request: Request) {
         outbound_today: messagesOutboundToday,
         total_messages_today: totalMessagesToday,
       },
+      quota,
+      ...(quota_leaderboard ? { quota_leaderboard } : {}),
       conversations: {
         total: totalConversations,
         active: openConversations,

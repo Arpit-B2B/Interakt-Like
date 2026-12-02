@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, hasPermission } from '@/lib/server/auth';
+import { requireCampaignAccess, hasPermission } from '@/lib/server/auth';
 import { processDueScheduledCampaigns } from '@/lib/server/campaigns';
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
     const isCronAuthorized = verifyCronSecret(request.headers.get('authorization'));
 
     if (!isCronAuthorized) {
-      const authOrResponse = await requireAuth(request);
+      const authOrResponse = await requireCampaignAccess(request);
       if (authOrResponse instanceof NextResponse) {
         return authOrResponse;
       }

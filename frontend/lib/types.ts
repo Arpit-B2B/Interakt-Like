@@ -5,6 +5,7 @@ export interface User {
   role: string;
   role_id?: number | null;
   status: 'active' | 'inactive';
+  can_send_campaigns?: boolean;
   phone?: string;
   avatar?: string;
   permissions?: string[];
@@ -286,6 +287,39 @@ export interface TeamMemberDistribution {
   messages_sent_today: number;
 }
 
+export interface QuotaInfo {
+  connected: boolean;
+  phone_number?: string | null;
+  verified_name?: string | null;
+  quality_rating?: string | null;
+  tier_code?: string | null;
+  daily_limit: number | null;
+  is_unlimited: boolean;
+  used_24h: number;
+  remaining_24h: number | null;
+  templates_sent_24h: number;
+  outbound_today: number;
+  error?: string | null;
+}
+
+export interface QuotaLeaderboardEntry {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  department: string | null;
+  total_sent: number;
+  template_messages: number;
+  unique_quota_used: number;
+  reply_messages: number;
+}
+
+export interface QuotaLeaderboard {
+  day: QuotaLeaderboardEntry[];
+  month: QuotaLeaderboardEntry[];
+  year: QuotaLeaderboardEntry[];
+}
+
 export interface DashboardStats {
   communication?: {
     open_chats: number;
@@ -296,6 +330,8 @@ export interface DashboardStats {
     outbound_today: number;
     total_messages_today: number;
   };
+  quota?: QuotaInfo;
+  quota_leaderboard?: QuotaLeaderboard;
   activity_trends?: ActivityTrendItem[];
   team_distribution?: TeamMemberDistribution[];
   conversations: {

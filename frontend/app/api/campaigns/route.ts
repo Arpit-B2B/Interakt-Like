@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { executeCampaignDispatch, resolveCampaignAudience } from '@/lib/server/campaigns';
 
@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireCampaignAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }
@@ -117,7 +117,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireCampaignAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }

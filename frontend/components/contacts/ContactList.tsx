@@ -30,6 +30,7 @@ interface Props {
   optInFilter?: 'all' | 'opted_in' | 'opted_out' | 'pending';
   setOptInFilter?: (v: 'all' | 'opted_in' | 'opted_out' | 'pending') => void;
   isScoped?: boolean;
+  canUseCampaigns?: boolean;
   assignableUsers?: User[];
   onAllotContact?: (contactId: number, ownerId: number | null) => Promise<void>;
 }
@@ -43,6 +44,7 @@ export default function ContactList({
   optInFilter = 'all',
   setOptInFilter,
   isScoped = false,
+  canUseCampaigns = true,
   assignableUsers = [],
   onAllotContact,
 }: Props) {
@@ -173,7 +175,7 @@ export default function ContactList({
                 <th className="py-3 px-4">Lead Score</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Allotted To</th>
-                <th className="py-3 px-4">Groups & Tags</th>
+                <th className="py-3 px-4">{canUseCampaigns ? 'Groups & Tags' : 'Tags'}</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -255,16 +257,17 @@ export default function ContactList({
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex flex-wrap gap-1">
-                      {contact.groups?.map((g) => (
-                        <span
-                          key={g.id}
-                          className="px-2 py-0.5 rounded-md text-[10px] text-white font-bold inline-flex items-center gap-1 shadow-xs"
-                          style={{ backgroundColor: g.color || '#10B981' }}
-                        >
-                          <Users className="w-2.5 h-2.5" />
-                          <span>{g.name}</span>
-                        </span>
-                      ))}
+                      {canUseCampaigns &&
+                        contact.groups?.map((g) => (
+                          <span
+                            key={g.id}
+                            className="px-2 py-0.5 rounded-md text-[10px] text-white font-bold inline-flex items-center gap-1 shadow-xs"
+                            style={{ backgroundColor: g.color || '#10B981' }}
+                          >
+                            <Users className="w-2.5 h-2.5" />
+                            <span>{g.name}</span>
+                          </span>
+                        ))}
                       {contact.tags?.map((t) => (
                         <span key={t.id} className="px-2 py-0.5 rounded text-[10px] bg-slate-100 text-slate-600 font-medium">
                           {t.name}
@@ -345,16 +348,17 @@ export default function ContactList({
 
                 {/* Groups & Tags */}
                 <div className="flex flex-wrap gap-1 mt-2">
-                  {contact.groups?.map((g) => (
-                    <span
-                      key={g.id}
-                      className="px-2 py-0.5 rounded-md text-[9px] text-white font-bold inline-flex items-center gap-1"
-                      style={{ backgroundColor: g.color || '#10B981' }}
-                    >
-                      <Users className="w-2.5 h-2.5" />
-                      <span>{g.name}</span>
-                    </span>
-                  ))}
+                  {canUseCampaigns &&
+                    contact.groups?.map((g) => (
+                      <span
+                        key={g.id}
+                        className="px-2 py-0.5 rounded-md text-[9px] text-white font-bold inline-flex items-center gap-1"
+                        style={{ backgroundColor: g.color || '#10B981' }}
+                      >
+                        <Users className="w-2.5 h-2.5" />
+                        <span>{g.name}</span>
+                      </span>
+                    ))}
                   {contact.tags?.map((t) => (
                     <span key={t.id} className="px-1.5 py-0.5 rounded text-[9px] bg-slate-200 text-slate-700 font-medium">
                       {t.name}

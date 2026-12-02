@@ -4,6 +4,7 @@ import {
   hasPermission,
   isDepartmentScopedUser,
   buildContactVisibilityCondition,
+  userCanManageGroups,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 import { normalizePhone, findExistingContactByPhone } from '@/lib/server/contacts';
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
       whereParams.push(...visibility.params);
     }
 
-    if (groupId) {
+    if (groupId && userCanManageGroups(user)) {
       whereClauses.push('EXISTS (SELECT 1 FROM contact_group_members cgm WHERE cgm.contact_id = c.id AND cgm.group_id = ?)');
       whereParams.push(groupId);
     }
@@ -109,16 +110,18 @@ export async function GET(request: NextRequest) {
         tagsByContact[tr.contact_id].push({ id: tr.id, name: tr.name, color: tr.color });
       }
 
-      const groupRows = await query<any>(
-        `SELECT cgm.contact_id, cg.id, cg.name, cg.color
-         FROM contact_group_members cgm
-         JOIN contact_groups cg ON cgm.group_id = cg.id
-         WHERE cgm.contact_id IN (${contactIds.map(() => '?').join(',')})`,
-        contactIds
-      );
-      for (const gr of groupRows) {
-        if (!groupsByContact[gr.contact_id]) groupsByContact[gr.contact_id] = [];
-        groupsByContact[gr.contact_id].push({ id: gr.id, name: gr.name, color: gr.color });
+      if (userCanManageGroups(user)) {
+        const groupRows = await query<any>(
+          `SELECT cgm.contact_id, cg.id, cg.name, cg.color
+           FROM contact_group_members cgm
+           JOIN contact_groups cg ON cgm.group_id = cg.id
+           WHERE cgm.contact_id IN (${contactIds.map(() => '?').join(',')})`,
+          contactIds
+        );
+        for (const gr of groupRows) {
+          if (!groupsByContact[gr.contact_id]) groupsByContact[gr.contact_id] = [];
+          groupsByContact[gr.contact_id].push({ id: gr.id, name: gr.name, color: gr.color });
+        }
       }
     }
 

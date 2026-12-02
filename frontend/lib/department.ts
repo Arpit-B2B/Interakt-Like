@@ -34,3 +34,42 @@ export function getClientDepartmentScope(user: User | null | undefined): ClientD
 export function isScopedDepartmentUser(user: User | null | undefined): boolean {
   return getClientDepartmentScope(user) !== 'admin';
 }
+
+/**
+ * Normalize per-user campaign boolean/tinyint values safely.
+ */
+function hasExplicitUserCampaignRight(user: User | null | undefined): boolean {
+  if (!user) return false;
+  const raw: unknown = user.can_send_campaigns;
+  return raw !== false && raw !== 0 && raw !== '0';
+}
+
+/**
+ * Whether the user is allowed to use Campaigns (requires Admin OR both
+ * per-user campaign right AND role-level `manage_campaigns` permission).
+ */
+export function canUserSendCampaigns(user: User | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'System Admin') return true;
+  if (!hasExplicitUserCampaignRight(user)) return false;
+  return Array.isArray(user.permissions) && user.permissions.includes('manage_campaigns');
+}
+
+/**
+ * Whether the user is allowed to view/manage Contact Groups.
+ * Hidden automatically when Campaigns are disabled OR `manage_groups` permission is missing.
+ */
+export function canUserManageGroups(user: User | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === 'System Admin') return true;
+  if (!canUserSendCampaigns(user)) return false;
+  return Array.isArray(user.permissions) && user.permissions.includes('manage_groups');
+}
+
+/**
+ * Only System Admin can enable/disable campaign access and view Admin-only usage analytics.
+ */
+export function canUserManageCampaignAccess(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return user.role === 'System Admin';
+}

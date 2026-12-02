@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     const deptTeamId = scopedUser ? await resolveUserDepartmentId(user) : null;
 
     const users = await query<any>(
-      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, u.phone, u.avatar, u.created_at,
+      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, COALESCE(u.can_send_campaigns, 1) as can_send_campaigns, u.phone, u.avatar, u.created_at,
               tm.id as tm_id, tm.name as tm_name, tm.leader_id as tm_leader_id,
               r.id as r_role_id, r.name as r_role_name, r.display_name as r_role_display
        FROM users u
@@ -140,6 +140,7 @@ export async function GET(request: Request) {
         email: u.email,
         role: roleName,
         status: u.status,
+        can_send_campaigns: roleName === 'System Admin' ? true : u.can_send_campaigns !== 0,
         phone: u.phone,
         avatar: u.avatar,
         permissions: userPerms,
@@ -215,7 +216,14 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { name, email, password, phone, team_id, role_id, role, permissions, new_role } = body;
+    const { name, email, password, phone, team_id, role_id, role, permissions, new_role, can_send_campaigns } = body;
+
+    if (can_send_campaigns !== undefined && user.role !== 'System Admin') {
+      return NextResponse.json(
+        { message: 'Forbidden: Only Admin can configure campaign access for users.' },
+        { status: 403 }
+      );
+    }
 
     if (!name || !email || !password) {
       return NextResponse.json(
@@ -336,10 +344,17 @@ export async function POST(request: Request) {
         }
       }
 
+      const finalCanSendCampaigns =
+        finalRoleName === 'System Admin'
+          ? 1
+          : can_send_campaigns === false
+          ? 0
+          : 1;
+
       // Create the user
       const [uRes]: any = await conn.execute(
-        `INSERT INTO users (tenant_id, team_id, role_id, name, email, password, role, status, phone, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+        `INSERT INTO users (tenant_id, team_id, role_id, name, email, password, role, status, can_send_campaigns, phone, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
         [
           user.tenant_id,
           team_id ? Number(team_id) : null,
@@ -348,6 +363,7 @@ export async function POST(request: Request) {
           email,
           hashedPassword,
           finalRoleName,
+          finalCanSendCampaigns,
           phone || null,
           nowStr,
           nowStr,
@@ -370,7 +386,7 @@ export async function POST(request: Request) {
 
     // Fetch created user with dynamic permissions
     const newUser = await queryOne<any>(
-      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, u.phone, u.avatar,
+      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, COALESCE(u.can_send_campaigns, 1) as can_send_campaigns, u.phone, u.avatar,
               tm.id as tm_id, tm.name as tm_name
        FROM users u
        LEFT JOIN teams tm ON u.team_id = tm.id
@@ -391,6 +407,7 @@ export async function POST(request: Request) {
         message: 'Team member added successfully',
         data: {
           ...newUser,
+          can_send_campaigns: newUser.role === 'System Admin' ? true : newUser.can_send_campaigns !== 0,
           permissions: userPerms.map((p) => p.name),
           team: newUser.tm_id ? { id: newUser.tm_id, name: newUser.tm_name } : null,
         },

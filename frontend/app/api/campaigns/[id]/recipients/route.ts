@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -9,7 +9,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireCampaignAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }

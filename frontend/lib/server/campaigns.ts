@@ -1,6 +1,14 @@
 import { query, queryOne, execute, parseJson } from './db';
-import { sendMetaWhatsAppMessage, uploadMediaToMeta, resolvePublicMediaUrl } from './whatsapp';
-import { AuthenticatedUser, buildContactVisibilityCondition } from './auth';
+import {
+  sendMetaWhatsAppMessage,
+  resolveTemplateMediaHeaderParam,
+} from './whatsapp';
+import {
+  AuthenticatedUser,
+  buildContactVisibilityCondition,
+  resolveUserRoleAndPermissions,
+  userCanSendCampaigns,
+} from './auth';
 
 export interface CampaignRecipientRow {
   id: number;
@@ -96,82 +104,14 @@ export async function executeCampaignDispatch(
   } | null = null;
 
   if (headerData && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerData.type)) {
-    const headerTypeUpper = String(headerData.type).toUpperCase();
-    const paramType = headerTypeUpper.toLowerCase();
-
-    const defaultSampleByType: Record<string, { path: string; name: string; mime: string }> = {
-      IMAGE: { path: '/samples/sample_showcase.jpg', name: 'sample_showcase.jpg', mime: 'image/jpeg' },
-      DOCUMENT: { path: '/samples/sample_invoice.pdf', name: 'sample_invoice.pdf', mime: 'application/pdf' },
-      VIDEO: { path: '/samples/sample_walkthrough.mp4', name: 'sample_walkthrough.mp4', mime: 'video/mp4' },
-    };
-
-    let localFilePath: string | null = mediaHeader?.file_path || null;
-    let externalUrl: string | null = mediaHeader?.url || null;
-    let fileName: string = mediaHeader?.file_name || defaultSampleByType[headerTypeUpper]?.name || 'attachment';
-    let mimeType: string | undefined = mediaHeader?.mime_type || defaultSampleByType[headerTypeUpper]?.mime;
-    let fileSize: number | undefined = mediaHeader?.file_size;
-
-    if (!localFilePath && !externalUrl) {
-      const exampleHandle = headerData.example?.header_handle?.[0];
-      if (exampleHandle && !String(exampleHandle).includes('scontent.whatsapp.net')) {
-        externalUrl = exampleHandle;
-      } else {
-        const sample = defaultSampleByType[headerTypeUpper];
-        if (sample) {
-          localFilePath = sample.path;
-          fileName = sample.name;
-          mimeType = sample.mime;
-        }
-      }
-    }
-
-    if (localFilePath) {
-      // Upload once directly to Meta Media API (most reliable); fall back to public URL if upload fails
-      const metaUpload = await uploadMediaToMeta({
-        tenantId: user.tenant_id,
-        localFilePath,
-        mimeType,
-        fileName,
-      });
-
-      const mediaObj: Record<string, any> =
-        metaUpload.success && metaUpload.mediaId
-          ? { id: metaUpload.mediaId }
-          : { link: await resolvePublicMediaUrl(localFilePath) };
-
-      if (paramType === 'document' && fileName) {
-        mediaObj.filename = fileName;
-      }
-
-      resolvedHeaderParam = {
-        type: paramType,
-        [paramType]: mediaObj,
-      };
-
-      attachmentDisplayMeta = {
-        attachment_url: localFilePath,
-        file_name: fileName,
-        file_size: fileSize,
-        mime_type: mimeType,
-        is_local_file: true,
-      };
-    } else if (externalUrl) {
-      const mediaObj: Record<string, any> = { link: externalUrl };
-      if (paramType === 'document' && fileName) {
-        mediaObj.filename = fileName;
-      }
-      resolvedHeaderParam = {
-        type: paramType,
-        [paramType]: mediaObj,
-      };
-      attachmentDisplayMeta = {
-        attachment_url: externalUrl,
-        file_name: fileName,
-        file_size: fileSize,
-        mime_type: mimeType,
-        is_local_file: false,
-      };
-    }
+    const resolved = await resolveTemplateMediaHeaderParam({
+      tenantId: user.tenant_id,
+      headerType: headerData.type,
+      mediaHeader,
+      exampleHandle: headerData.example?.header_handle?.[0] || null,
+    });
+    resolvedHeaderParam = resolved.headerParam;
+    attachmentDisplayMeta = resolved.attachmentMeta;
   }
 
   for (const recipient of recipients) {
@@ -418,7 +358,7 @@ export async function processDueScheduledCampaigns(): Promise<{
       let creatorScopeUser: Pick<AuthenticatedUser, 'id' | 'role' | 'team'> | undefined;
       if (camp.created_by) {
         const cRow = await queryOne<any>(
-          `SELECT u.id, COALESCE(r.name, u.role) as role, tm.id as tm_id, tm.name as tm_name
+          `SELECT u.id, u.role_id, COALESCE(r.name, u.role) as role, COALESCE(u.can_send_campaigns, 1) as can_send_campaigns, tm.id as tm_id, tm.name as tm_name
            FROM users u
            LEFT JOIN user_roles ur ON u.id = ur.user_id
            LEFT JOIN roles r ON ur.role_id = r.id
@@ -427,9 +367,23 @@ export async function processDueScheduledCampaigns(): Promise<{
           [camp.created_by]
         );
         if (cRow) {
+          const { roleName, permissions } = await resolveUserRoleAndPermissions(cRow, camp.tenant_id);
+          const creatorHasCampaignAccess = userCanSendCampaigns({
+            role: roleName,
+            can_send_campaigns: Number(cRow.can_send_campaigns ?? 1) !== 0,
+            permissions,
+          });
+          if (!creatorHasCampaignAccess) {
+            await execute(
+              "UPDATE campaigns SET status = 'cancelled', updated_at = ? WHERE id = ?",
+              [new Date().toISOString().slice(0, 19).replace('T', ' '), camp.id]
+            );
+            errors.push(`Campaign #${camp.id} cancelled: creator campaign access disabled.`);
+            continue;
+          }
           creatorScopeUser = {
             id: cRow.id,
-            role: cRow.role,
+            role: roleName,
             team: cRow.tm_id ? { id: cRow.tm_id, name: cRow.tm_name } : null,
           };
         }

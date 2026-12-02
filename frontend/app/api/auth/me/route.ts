@@ -31,6 +31,7 @@ export async function GET(request: Request) {
         email: user.email,
         role: user.role,
         status: user.status,
+        can_send_campaigns: user.can_send_campaigns !== false,
         avatar: user.avatar,
         phone: user.phone,
         permissions: user.permissions || [],

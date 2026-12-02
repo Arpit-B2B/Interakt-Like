@@ -132,9 +132,9 @@ export async function verifyMetaWebhook(
   token: string | null,
   challenge: string | null
 ): Promise<string | null> {
-  const defaultVerifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || 'waba_webhook_secret_token';
+  const defaultVerifyToken = (process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim();
 
-  if (mode === 'subscribe' && token === defaultVerifyToken) {
+  if (defaultVerifyToken && mode === 'subscribe' && token === defaultVerifyToken) {
     return challenge;
   }
 
@@ -152,34 +152,52 @@ export async function verifyMetaWebhook(
 }
 
 /**
- * Resolve a local /storage/... or /samples/... path to a public HTTPS URL (via ngrok or env)
+ * Derive public origin from reverse proxy headers (Nginx/Caddy) or request URL.
  */
-export async function resolvePublicMediaUrl(filePathOrUrl: string): Promise<string> {
+export function getRequestBaseUrl(request: Request): string {
+  const forwardedHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+  const forwardedProto = request.headers.get('x-forwarded-proto') || 'https';
+  if (forwardedHost) {
+    const cleanHost = forwardedHost.split(',')[0].trim();
+    const cleanProto = forwardedProto.split(',')[0].trim();
+    const proto = cleanHost.startsWith('localhost') || cleanHost.startsWith('127.0.0.1') ? 'http' : cleanProto;
+    return `${proto}://${cleanHost}`.replace(/\/$/, '');
+  }
+  try {
+    return new URL(request.url).origin.replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Resolve a local /storage/... or /samples/... path to a public HTTPS URL using NEXT_PUBLIC_APP_URL or request origin.
+ */
+export async function resolvePublicMediaUrl(
+  filePathOrUrl: string,
+  baseUrlOverride?: string
+): Promise<string> {
   if (!filePathOrUrl) return filePathOrUrl;
   if (filePathOrUrl.startsWith('http://') || filePathOrUrl.startsWith('https://')) {
     return filePathOrUrl;
   }
   const normalizedPath = filePathOrUrl.startsWith('/') ? filePathOrUrl : `/${filePathOrUrl}`;
-  if (process.env.NEXT_PUBLIC_APP_URL && process.env.NEXT_PUBLIC_APP_URL.startsWith('https://')) {
-    return `${process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, '')}${normalizedPath}`;
+  const configuredBase = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.APP_URL ||
+    baseUrlOverride ||
+    ''
+  )
+    .trim()
+    .replace(/\/$/, '');
+
+  if (configuredBase) {
+    return `${configuredBase}${normalizedPath}`;
   }
-  try {
-    const res = await fetch('http://127.0.0.1:4040/api/tunnels', {
-      signal: AbortSignal.timeout(400),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const httpsTunnel = data?.tunnels?.find((t: any) =>
-        String(t.public_url || '').startsWith('https://')
-      );
-      if (httpsTunnel?.public_url) {
-        return `${String(httpsTunnel.public_url).replace(/\/$/, '')}${normalizedPath}`;
-      }
-    }
-  } catch {
-    // ignore local ngrok lookup error
-  }
-  return `https://scuttle-surfboard-sixteen.ngrok-free.dev${normalizedPath}`;
+
+  throw new Error(
+    'Public application URL is not configured. Set NEXT_PUBLIC_APP_URL (e.g. https://your-domain.com) in your environment.'
+  );
 }
 
 /**
@@ -257,6 +275,124 @@ export async function uploadMediaToMeta({
   }
 }
 
+export interface TemplateMediaHeaderInput {
+  type?: 'IMAGE' | 'DOCUMENT' | 'VIDEO';
+  source?: 'upload' | 'url' | 'sample';
+  file_path?: string;
+  url?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
+
+export async function resolveTemplateMediaHeaderParam({
+  tenantId,
+  headerType,
+  mediaHeader,
+  exampleHandle,
+  fallbackBaseUrl,
+}: {
+  tenantId: number;
+  headerType: string;
+  mediaHeader?: TemplateMediaHeaderInput | null;
+  exampleHandle?: string | null;
+  fallbackBaseUrl?: string | null;
+}): Promise<{
+  headerParam: any | null;
+  attachmentMeta: {
+    attachment_url: string;
+    file_name: string;
+    file_size?: number;
+    mime_type?: string;
+    is_local_file: boolean;
+  } | null;
+}> {
+  const headerTypeUpper = String(headerType || '').toUpperCase();
+  if (!['IMAGE', 'DOCUMENT', 'VIDEO'].includes(headerTypeUpper)) {
+    return { headerParam: null, attachmentMeta: null };
+  }
+
+  const paramType = headerTypeUpper.toLowerCase();
+  const defaultSampleByType: Record<string, { path: string; name: string; mime: string }> = {
+    IMAGE: { path: '/samples/sample_showcase.jpg', name: 'sample_showcase.jpg', mime: 'image/jpeg' },
+    DOCUMENT: { path: '/samples/sample_invoice.pdf', name: 'sample_invoice.pdf', mime: 'application/pdf' },
+    VIDEO: { path: '/samples/sample_walkthrough.mp4', name: 'sample_walkthrough.mp4', mime: 'video/mp4' },
+  };
+
+  let localFilePath: string | null = mediaHeader?.file_path || null;
+  let externalUrl: string | null = mediaHeader?.url || null;
+  let fileName: string = mediaHeader?.file_name || defaultSampleByType[headerTypeUpper]?.name || 'attachment';
+  let mimeType: string | undefined = mediaHeader?.mime_type || defaultSampleByType[headerTypeUpper]?.mime;
+  const fileSize: number | undefined = mediaHeader?.file_size;
+
+  if (!localFilePath && !externalUrl) {
+    if (exampleHandle && !String(exampleHandle).includes('scontent.whatsapp.net')) {
+      externalUrl = exampleHandle;
+    } else {
+      const sample = defaultSampleByType[headerTypeUpper];
+      if (sample) {
+        localFilePath = sample.path;
+        fileName = sample.name;
+        mimeType = sample.mime;
+      }
+    }
+  }
+
+  if (localFilePath) {
+    const metaUpload = await uploadMediaToMeta({
+      tenantId,
+      localFilePath,
+      mimeType,
+      fileName,
+    });
+
+    const mediaObj: Record<string, any> =
+      metaUpload.success && metaUpload.mediaId
+        ? { id: metaUpload.mediaId }
+        : { link: await resolvePublicMediaUrl(localFilePath, fallbackBaseUrl || undefined) };
+
+    if (paramType === 'document' && fileName) {
+      mediaObj.filename = fileName;
+    }
+
+    return {
+      headerParam: {
+        type: paramType,
+        [paramType]: mediaObj,
+      },
+      attachmentMeta: {
+        attachment_url: localFilePath,
+        file_name: fileName,
+        file_size: fileSize,
+        mime_type: mimeType,
+        is_local_file: true,
+      },
+    };
+  }
+
+  if (externalUrl) {
+    const mediaObj: Record<string, any> = { link: externalUrl };
+    if (paramType === 'document' && fileName) {
+      mediaObj.filename = fileName;
+    }
+    return {
+      headerParam: {
+        type: paramType,
+        [paramType]: mediaObj,
+      },
+      attachmentMeta: {
+        attachment_url: externalUrl,
+        file_name: fileName,
+        file_size: fileSize,
+        mime_type: mimeType,
+        is_local_file: false,
+      },
+    };
+  }
+
+  return { headerParam: null, attachmentMeta: null };
+}
+
 /**
  * Dispatch an outbound message via Meta WhatsApp Cloud API
  */
@@ -269,6 +405,8 @@ export async function sendMetaWhatsAppMessage({
   templateLanguage = 'en_US',
   components,
   mediaUrl,
+  mediaId,
+  fileName,
   skipTemplateFallback = false,
 }: {
   tenantId: number;
@@ -279,6 +417,8 @@ export async function sendMetaWhatsAppMessage({
   templateLanguage?: string;
   components?: any[];
   mediaUrl?: string;
+  mediaId?: string;
+  fileName?: string;
   skipTemplateFallback?: boolean;
 }): Promise<{ success: boolean; metaMessageId?: string; error?: string }> {
   try {
@@ -299,6 +439,8 @@ export async function sendMetaWhatsAppMessage({
       recipient_type: 'individual',
       to: cleanPhone,
     };
+
+    const mediaRef = mediaId ? { id: mediaId } : mediaUrl ? { link: mediaUrl } : null;
 
     if (messageType === 'template') {
       let tName = templateName;
@@ -326,17 +468,27 @@ export async function sendMetaWhatsAppMessage({
         },
         ...(components && components.length > 0 ? { components } : {}),
       };
-    } else if (messageType === 'image' && mediaUrl) {
+    } else if (messageType === 'image' && mediaRef) {
       payload.type = 'image';
       payload.image = {
-        link: mediaUrl,
+        ...mediaRef,
         ...(text ? { caption: text } : {}),
       };
-    } else if (messageType === 'document' && mediaUrl) {
+    } else if (messageType === 'video' && mediaRef) {
+      payload.type = 'video';
+      payload.video = {
+        ...mediaRef,
+        ...(text ? { caption: text } : {}),
+      };
+    } else if (messageType === 'audio' && mediaRef) {
+      payload.type = 'audio';
+      payload.audio = mediaRef;
+    } else if (messageType === 'document' && mediaRef) {
       payload.type = 'document';
       payload.document = {
-        link: mediaUrl,
+        ...mediaRef,
         ...(text ? { caption: text } : {}),
+        ...(fileName ? { filename: fileName } : {}),
       };
     } else {
       payload.type = 'text';

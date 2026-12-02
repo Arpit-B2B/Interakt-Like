@@ -4,6 +4,7 @@ import {
   hasPermission,
   ensureSystemAdminAvailable,
   isDepartmentScopedUser,
+  userCanManageCampaignAccess,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, withTransaction, toIsoString } from '@/lib/server/db';
 
@@ -32,6 +33,13 @@ export async function PUT(
     const targetUserId = Number(params.id);
     const body = await request.json();
 
+    if (body?.can_send_campaigns !== undefined && !userCanManageCampaignAccess(user)) {
+      return NextResponse.json(
+        { message: 'Forbidden: Only Admin can enable or disable campaign access for users.' },
+        { status: 403 }
+      );
+    }
+
     const targetUser = await queryOne<any>(
       'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
       [targetUserId, user.tenant_id]
@@ -41,7 +49,7 @@ export async function PUT(
       return NextResponse.json({ message: 'User not found.' }, { status: 404 });
     }
 
-    const { name, role_id, role, status, phone, team_id } = body;
+    const { name, role_id, role, status, phone, team_id, can_send_campaigns } = body;
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
     // Safeguard: Check if removing/deactivating the last active System Admin
@@ -88,6 +96,17 @@ export async function PUT(
       }
     }
 
+    const nextCanSendCampaigns =
+      finalRoleName === 'System Admin'
+        ? 1
+        : can_send_campaigns !== undefined
+        ? can_send_campaigns
+          ? 1
+          : 0
+        : targetUser.can_send_campaigns !== 0
+        ? 1
+        : 0;
+
     await withTransaction(async (conn) => {
       await conn.execute(
         `UPDATE users
@@ -95,6 +114,7 @@ export async function PUT(
              role = ?,
              role_id = ?,
              status = COALESCE(?, status),
+             can_send_campaigns = ?,
              phone = ?,
              team_id = ?,
              updated_at = ?
@@ -104,6 +124,7 @@ export async function PUT(
           finalRoleName,
           finalRoleId,
           status ?? null,
+          nextCanSendCampaigns,
           phone !== undefined ? phone : targetUser.phone,
           team_id !== undefined ? team_id : targetUser.team_id,
           nowStr,
@@ -121,7 +142,7 @@ export async function PUT(
     });
 
     const updated = await queryOne<any>(
-      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, u.phone, u.avatar,
+      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, COALESCE(u.can_send_campaigns, 1) as can_send_campaigns, u.phone, u.avatar,
               tm.id as tm_id, tm.name as tm_name
        FROM users u
        LEFT JOIN teams tm ON u.team_id = tm.id
@@ -143,6 +164,7 @@ export async function PUT(
       message: 'Team member updated',
       data: {
         ...updated,
+        can_send_campaigns: updated.role === 'System Admin' ? true : updated.can_send_campaigns !== 0,
         permissions: userPerms.map((p) => p.name),
         team: updated.tm_id ? { id: updated.tm_id, name: updated.tm_name } : null,
       },

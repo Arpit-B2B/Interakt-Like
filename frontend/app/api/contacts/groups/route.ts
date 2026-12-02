@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, buildContactVisibilityCondition } from '@/lib/server/auth';
+import { requireGroupAccess, buildContactVisibilityCondition } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireGroupAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }
@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireGroupAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }

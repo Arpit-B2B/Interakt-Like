@@ -1,9 +1,9 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/apiClient';
 import { Tenant, User } from '@/lib/types';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 
 interface AuthContextType {
   user: User | null;
@@ -23,6 +23,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
+  const pathname = usePathname();
+  const isInitialPathRef = useRef(true);
 
   const refreshProfile = async () => {
     try {
@@ -55,7 +57,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsLoading(false);
     }
+
+    const handleFocus = () => {
+      if (localStorage.getItem('auth_token')) {
+        refreshProfile();
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && localStorage.getItem('auth_token')) {
+        refreshProfile();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
+
+  useEffect(() => {
+    if (isInitialPathRef.current) {
+      isInitialPathRef.current = false;
+      return;
+    }
+    if (typeof window !== 'undefined' && localStorage.getItem('auth_token')) {
+      refreshProfile();
+    }
+  }, [pathname]);
 
   const login = async (email: string, password: string) => {
     setIsLoading(true);

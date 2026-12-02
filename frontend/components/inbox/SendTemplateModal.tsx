@@ -1,11 +1,37 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '@/lib/apiClient';
 import { WhatsAppTemplate } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
 import { isScopedDepartmentUser } from '@/lib/department';
-import { X, Send, FileCode, CheckCircle2, AlertCircle, Eye, Info } from 'lucide-react';
+import { META_MEDIA_GUIDELINES, MetaMediaType } from '@/lib/metaMediaGuidelines';
+import {
+  X,
+  Send,
+  FileCode,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  Info,
+  Upload,
+  Link2,
+  Paperclip,
+  Image as ImageIcon,
+  Video,
+  FileText,
+  ShieldCheck,
+} from 'lucide-react';
+
+export interface TemplateMediaHeaderSelection {
+  type: MetaMediaType;
+  source: 'upload' | 'url' | 'sample';
+  file_path?: string;
+  url?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
 
 interface Props {
   isOpen: boolean;
@@ -16,6 +42,7 @@ interface Props {
       templateName: string;
       templateLanguage: string;
       components?: any[];
+      mediaHeader?: TemplateMediaHeaderSelection | null;
     }
   ) => Promise<void>;
   contactName?: string;
@@ -31,6 +58,16 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Header media state (IMAGE / VIDEO / DOCUMENT)
+  const [mediaHeader, setMediaHeader] = useState<TemplateMediaHeaderSelection | null>(null);
+  const [mediaInputMode, setMediaInputMode] = useState<'upload' | 'url'>('upload');
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaWarning, setMediaWarning] = useState<string | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [showGuidelines, setShowGuidelines] = useState(false);
+  const mediaFileInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (isOpen) {
       loadTemplates();
@@ -43,10 +80,8 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
     try {
       const res = await api.get('/templates');
       const list: WhatsAppTemplate[] = Array.isArray(res) ? res : res.data || [];
-      // Show approved or submitted templates
       const usable = list.filter((t) => t.status === 'approved' || t.status === 'submitted');
 
-      // Sort so custom approved business templates appear first, hello_world last
       usable.sort((a, b) => {
         if (a.name.toLowerCase() === 'hello_world') return 1;
         if (b.name.toLowerCase() === 'hello_world') return -1;
@@ -69,8 +104,12 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   const selectTemplate = (tpl: WhatsAppTemplate) => {
     setSelectedTemplate(tpl);
     setError(null);
+    setMediaHeader(null);
+    setMediaError(null);
+    setMediaWarning(null);
+    setMediaNotice(null);
+    setMediaInputMode('upload');
 
-    // Find variables {{1}}, {{2}}
     const matches = (tpl.body || '').match(/\{\{(\d+)\}\}/g) || [];
     const vars: Record<string, string> = {};
     matches.forEach((m, idx) => {
@@ -83,6 +122,61 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   if (!isOpen) return null;
 
   const isHelloWorld = selectedTemplate?.name.toLowerCase() === 'hello_world';
+  const headerObj: any = selectedTemplate?.header || null;
+  const headerTypeUpper = String(headerObj?.type || '').toUpperCase();
+  const hasMediaHeader = ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerTypeUpper);
+  const selectedHeaderType = hasMediaHeader ? (headerTypeUpper as MetaMediaType) : null;
+  const guideline = selectedHeaderType ? META_MEDIA_GUIDELINES[selectedHeaderType] : null;
+  const activeMediaPreviewUrl = mediaHeader?.file_path || mediaHeader?.url || '';
+
+  const handleMediaFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedHeaderType) return;
+
+    setUploadingMedia(true);
+    setMediaError(null);
+    setMediaWarning(null);
+    setMediaNotice(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('expected_type', selectedHeaderType);
+      const res = await api.postFormData('/inbox/upload-media', formData);
+
+      if (res.warning) setMediaWarning(res.warning);
+      if (res.notice) setMediaNotice(res.notice);
+
+      setMediaHeader({
+        type: selectedHeaderType,
+        source: 'upload',
+        file_path: res.file_path,
+        file_name: res.file_name,
+        mime_type: res.file_type,
+        file_size: res.file_size,
+      });
+    } catch (err: any) {
+      setMediaError(err.message || 'Failed to upload media attachment');
+    } finally {
+      setUploadingMedia(false);
+      if (mediaFileInputRef.current) {
+        mediaFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleUseSampleMedia = () => {
+    if (!selectedHeaderType || !guideline) return;
+    setMediaError(null);
+    setMediaWarning(null);
+    setMediaNotice(`Sample ${selectedHeaderType.toLowerCase()} meets Meta WhatsApp Cloud API guidelines.`);
+    setMediaHeader({
+      type: selectedHeaderType,
+      source: 'sample',
+      file_path: guideline.samplePath,
+      file_name: guideline.sampleFileName,
+      mime_type: guideline.sampleMimeType,
+    });
+  };
 
   const renderFinalText = () => {
     if (!selectedTemplate) return '';
@@ -98,10 +192,9 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
     const final = renderFinalText();
     if (!final) return;
 
-    // Meta restriction check
     if (isHelloWorld) {
       setError(
-        "Meta restriction (#131058): The 'hello_world' sample template can only be sent from Meta's public sandbox test numbers. Because your account uses a registered phone number, please select one of your approved business templates (e.g. order_status_update, product_showcase_img, etc.)."
+        "Meta restriction (#131058): The 'hello_world' sample template can only be sent from Meta's public sandbox test numbers. Because your account uses a registered phone number, please select one of your approved business templates."
       );
       return;
     }
@@ -109,7 +202,6 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
     setSending(true);
     setError(null);
     try {
-      // Build Meta components array for API call
       const components: any[] = [];
       const varKeys = Object.keys(variables).sort((a, b) => Number(a) - Number(b));
 
@@ -123,33 +215,28 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
         });
       }
 
-      // If template has a media header (IMAGE, VIDEO, DOCUMENT)
-      const headerObj: any = selectedTemplate.header;
-      if (headerObj && headerObj.type && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerObj.type)) {
-        let mediaLink = headerObj.example?.header_handle?.[0];
-        // Replace temporary expired Facebook CDN link with permanent public sample link
-        if (!mediaLink || mediaLink.includes('scontent.whatsapp.net')) {
-          const tunnelBase = 'https://scuttle-surfboard-sixteen.ngrok-free.dev';
-          if (headerObj.type === 'DOCUMENT') {
-            mediaLink = `${tunnelBase}/samples/sample_invoice.pdf`;
-          } else if (headerObj.type === 'IMAGE') {
-            mediaLink = `${tunnelBase}/samples/sample_showcase.jpg`;
-          } else if (headerObj.type === 'VIDEO') {
-            mediaLink = `${tunnelBase}/samples/sample_walkthrough.mp4`;
+      let resolvedMediaHeader: TemplateMediaHeaderSelection | null = null;
+      if (selectedHeaderType) {
+        if (mediaHeader) {
+          resolvedMediaHeader = mediaHeader;
+        } else {
+          const exampleHandle = headerObj?.example?.header_handle?.[0];
+          if (exampleHandle && !String(exampleHandle).includes('scontent.whatsapp.net')) {
+            resolvedMediaHeader = {
+              type: selectedHeaderType,
+              source: 'url',
+              url: exampleHandle,
+              file_name: guideline?.sampleFileName,
+            };
+          } else if (guideline) {
+            resolvedMediaHeader = {
+              type: selectedHeaderType,
+              source: 'sample',
+              file_path: guideline.samplePath,
+              file_name: guideline.sampleFileName,
+              mime_type: guideline.sampleMimeType,
+            };
           }
-        }
-
-        if (mediaLink) {
-          const pType = String(headerObj.type).toLowerCase();
-          components.push({
-            type: 'header',
-            parameters: [
-              {
-                type: pType,
-                [pType]: { link: mediaLink },
-              },
-            ],
-          });
         }
       }
 
@@ -157,6 +244,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
         templateName: selectedTemplate.name,
         templateLanguage: selectedTemplate.language || 'en_US',
         components: components.length > 0 ? components : undefined,
+        mediaHeader: resolvedMediaHeader,
       });
       onClose();
     } catch (err: any) {
@@ -168,7 +256,15 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh]">
+      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+        <input
+          ref={mediaFileInputRef}
+          type="file"
+          accept={guideline?.acceptAttr || '*'}
+          onChange={handleMediaFileUpload}
+          className="hidden"
+        />
+
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2">
@@ -191,7 +287,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
         </div>
 
         {error && (
-          <div className="m-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-start gap-2 font-medium">
+          <div className="mx-4 mt-3 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-start gap-2 font-medium">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
@@ -218,7 +314,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 flex-1 overflow-hidden">
-            {/* Left Column: Template Selection & Variable Inputs */}
+            {/* Left Column: Template Selection, Header Media Upload & Variable Inputs */}
             <div className="p-4 border-r border-slate-100 overflow-y-auto space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -244,13 +340,258 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
                 </select>
               </div>
 
-              {/* Warning for hello_world */}
               {isHelloWorld && (
                 <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-800 text-[11px] rounded-xl flex items-start gap-2">
                   <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Meta restriction:</strong> 'hello_world' is a sandbox template only allowed on public test numbers. Please select <strong>order_status_update</strong> or another approved custom template.
+                    <strong>Meta restriction:</strong> &apos;hello_world&apos; is a sandbox template only allowed on public test numbers. Please select an approved custom template.
                   </span>
+                </div>
+              )}
+
+              {/* Header Media Upload Controls (IMAGE / VIDEO / DOCUMENT) */}
+              {hasMediaHeader && selectedHeaderType && guideline && (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700 shrink-0">
+                        {selectedHeaderType === 'IMAGE' ? (
+                          <ImageIcon className="w-4 h-4" />
+                        ) : selectedHeaderType === 'VIDEO' ? (
+                          <Video className="w-4 h-4" />
+                        ) : (
+                          <FileText className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900">
+                          {selectedHeaderType === 'IMAGE'
+                            ? 'Image Header Upload'
+                            : selectedHeaderType === 'VIDEO'
+                              ? 'Video Header Upload'
+                              : 'Document / PDF Upload'}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {guideline.acceptedFormats} · {guideline.maxSizeLabel}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setMediaInputMode('upload')}
+                        className={`px-2 py-1 rounded-md transition flex items-center gap-1 ${
+                          mediaInputMode === 'upload'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>Upload</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMediaInputMode('url')}
+                        className={`px-2 py-1 rounded-md transition flex items-center gap-1 ${
+                          mediaInputMode === 'url'
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Link2 className="w-3 h-3" />
+                        <span>URL</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {mediaError && (
+                    <div className="p-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-[11px] font-semibold">
+                      {mediaError}
+                    </div>
+                  )}
+
+                  {mediaWarning && (
+                    <div className="p-2 bg-amber-50 border border-amber-300 text-amber-800 rounded-lg text-[11px] leading-relaxed">
+                      <strong>Compatibility Warning:</strong> {mediaWarning}
+                    </div>
+                  )}
+
+                  {mediaNotice && (
+                    <div className="p-2 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-lg text-[11px] leading-relaxed flex items-start gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>WhatsApp Ready:</strong> {mediaNotice}
+                      </span>
+                    </div>
+                  )}
+
+                  {mediaInputMode === 'upload' ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={uploadingMedia}
+                        onClick={() => mediaFileInputRef.current?.click()}
+                        className="px-3 py-1.5 bg-white hover:bg-emerald-50 border border-dashed border-emerald-400 text-emerald-700 rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Paperclip className="w-3.5 h-3.5" />
+                        <span>
+                          {uploadingMedia
+                            ? selectedHeaderType === 'VIDEO'
+                              ? 'Uploading & Optimizing Video...'
+                              : 'Uploading...'
+                            : mediaHeader
+                              ? `Replace ${selectedHeaderType.toLowerCase()}`
+                              : `Choose ${
+                                  selectedHeaderType === 'IMAGE'
+                                    ? 'Image (JPG/PNG)'
+                                    : selectedHeaderType === 'VIDEO'
+                                      ? 'Video (MP4/MOV)'
+                                      : 'Document (PDF/DOC)'
+                                }`}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleUseSampleMedia}
+                        className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded-xl text-[11px] font-semibold transition"
+                      >
+                        Use Sample{' '}
+                        {selectedHeaderType === 'IMAGE'
+                          ? 'Image'
+                          : selectedHeaderType === 'VIDEO'
+                            ? 'Video'
+                            : 'PDF'}
+                      </button>
+
+                      {selectedHeaderType === 'VIDEO' && (
+                        <a
+                          href="/samples/sample_walkthrough.mp4"
+                          download="sample_walkthrough.mp4"
+                          className="text-emerald-700 hover:underline text-[10px] font-semibold"
+                        >
+                          Download Sample MP4
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <input
+                        type="url"
+                        value={mediaHeader?.source === 'url' ? mediaHeader.url || '' : ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setMediaError(null);
+                          setMediaWarning(null);
+                          setMediaNotice(null);
+                          if (!val.trim()) {
+                            setMediaHeader(null);
+                          } else {
+                            setMediaHeader({
+                              type: selectedHeaderType,
+                              source: 'url',
+                              url: val.trim(),
+                              file_name:
+                                mediaHeader?.file_name ||
+                                val.trim().split('/').pop()?.split('?')[0] ||
+                                (selectedHeaderType === 'DOCUMENT' ? 'Document.pdf' : 'media'),
+                            });
+                          }
+                        }}
+                        placeholder={`https://example.com/${
+                          selectedHeaderType === 'IMAGE'
+                            ? 'banner.jpg'
+                            : selectedHeaderType === 'VIDEO'
+                              ? 'promo.mp4'
+                              : 'statement.pdf'
+                        }`}
+                        className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                      />
+                      {selectedHeaderType === 'DOCUMENT' && mediaHeader?.source === 'url' && (
+                        <input
+                          type="text"
+                          value={mediaHeader.file_name || ''}
+                          onChange={(e) =>
+                            setMediaHeader((prev) =>
+                              prev ? { ...prev, file_name: e.target.value } : prev
+                            )
+                          }
+                          placeholder="Document filename (e.g. Account_Statement.pdf)"
+                          className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-emerald-500"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {/* Selected Header Attachment Chip */}
+                  {mediaHeader && (
+                    <div className="p-2 bg-white border border-emerald-200 rounded-xl flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {selectedHeaderType === 'IMAGE' && activeMediaPreviewUrl ? (
+                          <img
+                            src={activeMediaPreviewUrl}
+                            alt={mediaHeader.file_name || 'Header image'}
+                            className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                            {selectedHeaderType === 'VIDEO' ? (
+                              <Video className="w-4 h-4" />
+                            ) : (
+                              <FileText className="w-4 h-4" />
+                            )}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold text-slate-900 truncate">
+                            {mediaHeader.file_name || mediaHeader.url}
+                          </div>
+                          <div className="text-[10px] text-slate-500 flex items-center gap-1">
+                            <span className="uppercase font-semibold text-emerald-700">
+                              {mediaHeader.source}
+                            </span>
+                            {mediaHeader.file_size ? (
+                              <span>• {(mediaHeader.file_size / 1024).toFixed(1)} KB</span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMediaHeader(null);
+                          setMediaWarning(null);
+                          setMediaNotice(null);
+                        }}
+                        title="Remove attachment"
+                        className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Meta Guidelines Accordion */}
+                  <div className="pt-1 border-t border-slate-200/70">
+                    <button
+                      type="button"
+                      onClick={() => setShowGuidelines((prev) => !prev)}
+                      className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 flex items-center gap-1"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                      <span>
+                        {showGuidelines ? 'Hide Meta Media Guidelines' : 'View Meta Media Guidelines'}
+                      </span>
+                    </button>
+                    {showGuidelines && (
+                      <ul className="mt-1.5 space-y-1 text-[10px] text-slate-600 bg-white p-2.5 rounded-lg border border-slate-200 list-disc pl-4">
+                        {guideline.rules.map((rule, idx) => (
+                          <li key={idx}>{rule}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -315,21 +656,74 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
                     <span className="text-[9px] font-mono text-slate-400">{selectedTemplate?.name}</span>
                   </div>
 
-                  {/* Header preview if media or text */}
+                  {/* Header preview (live IMAGE / VIDEO / DOCUMENT / TEXT) */}
                   {selectedTemplate?.header && (
                     <div className="rounded-lg overflow-hidden bg-slate-50 border border-slate-200 p-2 text-center">
                       {selectedTemplate.header.type === 'IMAGE' ? (
-                        <div className="py-4 bg-blue-50 text-blue-700 rounded text-xs font-bold flex items-center justify-center gap-1.5">
-                          <span>📷</span> <span>Image Header</span>
-                        </div>
+                        activeMediaPreviewUrl ? (
+                          <img
+                            src={activeMediaPreviewUrl}
+                            alt={mediaHeader?.file_name || 'Header image'}
+                            className="w-full max-h-44 object-cover rounded-lg"
+                          />
+                        ) : (
+                          <div className="py-4 bg-blue-50 text-blue-700 rounded flex flex-col items-center justify-center gap-1.5">
+                            <span className="text-xs font-bold">Image Header</span>
+                            <button
+                              type="button"
+                              onClick={() => mediaFileInputRef.current?.click()}
+                              className="px-2.5 py-1 bg-white border border-blue-200 rounded-lg text-[10px] font-bold hover:bg-blue-100/50 transition"
+                            >
+                              + Upload Image
+                            </button>
+                          </div>
+                        )
                       ) : selectedTemplate.header.type === 'VIDEO' ? (
-                        <div className="py-4 bg-purple-50 text-purple-700 rounded text-xs font-bold flex items-center justify-center gap-1.5">
-                          <span>🎥</span> <span>Video Header</span>
-                        </div>
+                        activeMediaPreviewUrl ? (
+                          <video
+                            src={activeMediaPreviewUrl}
+                            controls
+                            className="w-full max-h-44 rounded-lg bg-black"
+                          />
+                        ) : (
+                          <div className="py-4 bg-purple-50 text-purple-700 rounded flex flex-col items-center justify-center gap-1.5">
+                            <span className="text-xs font-bold">Video Header</span>
+                            <button
+                              type="button"
+                              onClick={() => mediaFileInputRef.current?.click()}
+                              className="px-2.5 py-1 bg-white border border-purple-200 rounded-lg text-[10px] font-bold hover:bg-purple-100/50 transition"
+                            >
+                              + Upload Video (MP4/MOV)
+                            </button>
+                          </div>
+                        )
                       ) : selectedTemplate.header.type === 'DOCUMENT' ? (
-                        <div className="py-3 bg-amber-50 text-amber-800 rounded text-xs font-bold flex items-center justify-center gap-1.5">
-                          <span>📄</span> <span>Document Header (PDF)</span>
-                        </div>
+                        mediaHeader ? (
+                          <div className="py-2 px-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2 text-amber-900 text-left">
+                            <FileText className="w-4 h-4 text-amber-700 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate">
+                                {mediaHeader.file_name || 'Document.pdf'}
+                              </div>
+                              {mediaHeader.file_size ? (
+                                <div className="text-[10px] text-amber-700">
+                                  {(mediaHeader.file_size / 1024).toFixed(1)} KB
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="py-3 bg-amber-50 text-amber-800 rounded flex flex-col items-center justify-center gap-1.5">
+                            <span className="text-xs font-bold">Document Header (PDF)</span>
+                            <button
+                              type="button"
+                              onClick={() => mediaFileInputRef.current?.click()}
+                              className="px-2.5 py-1 bg-white border border-amber-200 rounded-lg text-[10px] font-bold hover:bg-amber-100/50 transition"
+                            >
+                              + Upload PDF / Document
+                            </button>
+                          </div>
+                        )
                       ) : (
                         <div className="font-extrabold text-slate-900 text-left">
                           {selectedTemplate.header.text}
@@ -378,7 +772,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
                 </button>
                 <button
                   type="button"
-                  disabled={sending || !selectedTemplate || isHelloWorld}
+                  disabled={sending || uploadingMedia || !selectedTemplate || isHelloWorld}
                   onClick={handleSend}
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-emerald-600/20 disabled:opacity-50"
                 >

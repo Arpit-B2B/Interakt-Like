@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, toIsoString } from '@/lib/server/db';
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
     const existing = await queryOne<any>(
-      'SELECT id, encrypted_access_token FROM whatsapp_accounts WHERE tenant_id = ? LIMIT 1',
+      'SELECT id, encrypted_access_token, webhook_verify_token FROM whatsapp_accounts WHERE tenant_id = ? LIMIT 1',
       [user.tenant_id]
     );
 
@@ -39,6 +40,11 @@ export async function POST(request: Request) {
     }
 
     const encryptedToken = encryptSecret(plaintextToken);
+    const resolvedVerifyToken =
+      (typeof webhook_verify_token === 'string' && webhook_verify_token.trim()) ||
+      existing?.webhook_verify_token ||
+      (process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim() ||
+      crypto.randomBytes(16).toString('hex');
 
     let accountId: number;
 
@@ -52,7 +58,7 @@ export async function POST(request: Request) {
           whatsapp_business_account_id,
           display_phone_number,
           encryptedToken,
-          webhook_verify_token || 'waba_webhook_secret_token',
+          resolvedVerifyToken,
           nowStr,
           nowStr,
           existing.id,
@@ -69,7 +75,7 @@ export async function POST(request: Request) {
           whatsapp_business_account_id,
           display_phone_number,
           encryptedToken,
-          webhook_verify_token || 'waba_webhook_secret_token',
+          resolvedVerifyToken,
           nowStr,
           nowStr,
           nowStr,

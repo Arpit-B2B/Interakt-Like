@@ -94,7 +94,8 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Quick Demo Credentials Picker */}
+          {/* Quick Demo Credentials Picker (Development Only) */}
+          {process.env.NODE_ENV !== 'production' && (
           <div className="pt-4 border-t border-slate-800/80">
             <span className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2.5 text-center">
               One-Click Role Logins
@@ -176,6 +177,7 @@ export default function LoginPage() {
             </div>
             */}
           </div>
+          )}
 
           {/* Multi-tenant tenant creation commented out for in-house organization deployment
           <div className="text-center text-xs text-slate-400 pt-2">

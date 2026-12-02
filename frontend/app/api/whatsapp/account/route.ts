@@ -42,7 +42,10 @@ export async function GET(request: Request) {
         status: account.status,
         has_token: hasToken,
         masked_token: hasToken ? maskSecret(plaintextToken) : null,
-        webhook_verify_token: account.webhook_verify_token || 'waba_webhook_secret_token',
+        webhook_verify_token:
+          account.webhook_verify_token ||
+          (process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim() ||
+          '',
         connected_at: toIsoString(account.connected_at),
       },
     });

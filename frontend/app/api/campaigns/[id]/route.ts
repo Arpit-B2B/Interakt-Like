@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 
 export async function GET(
@@ -7,7 +7,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireCampaignAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }
@@ -107,7 +107,7 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireCampaignAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }

@@ -28,6 +28,9 @@ import {
   Info,
   ChevronDown,
   Star,
+  Image as ImageIcon,
+  Video,
+  ShieldCheck,
 } from 'lucide-react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
@@ -36,8 +39,13 @@ import {
   formatWhatsAppTime,
   groupItemsByLocalDay,
 } from '@/lib/dateFormat';
+import {
+  META_MEDIA_GUIDELINES,
+  MetaMediaType,
+  inferClientMediaType,
+} from '@/lib/metaMediaGuidelines';
 import AssignAgentModal from '@/components/inbox/AssignAgentModal';
-import SendTemplateModal from '@/components/inbox/SendTemplateModal';
+import SendTemplateModal, { TemplateMediaHeaderSelection } from '@/components/inbox/SendTemplateModal';
 import MessageInfoModal from '@/components/inbox/MessageInfoModal';
 import EditMessageModal from '@/components/inbox/EditMessageModal';
 import DeleteMessageModal, { DeleteMessageScope } from '@/components/inbox/DeleteMessageModal';
@@ -73,6 +81,19 @@ export default function ChatWindow({
   const [activeTab, setActiveTab] = useState<'message' | 'note'>('message');
   const [inputText, setInputText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadedMedia, setUploadedMedia] = useState<{
+    file_path: string;
+    file_name: string;
+    file_type: string;
+    file_size: number;
+    media_type: string;
+    warning?: string | null;
+    notice?: string | null;
+  } | null>(null);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
+  const [showMediaGuidelines, setShowMediaGuidelines] = useState(false);
+  const [expectedUploadCategory, setExpectedUploadCategory] = useState<MetaMediaType | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [showTemplateModal, setShowTemplateModal] = useState(false);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
@@ -232,14 +253,78 @@ export default function ChatWindow({
 
   const waWindow = conversation.whatsapp_window;
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setSelectedFile(e.target.files[0]);
+  const openMediaPicker = (category: MetaMediaType | null) => {
+    setExpectedUploadCategory(category);
+    setMediaUploadError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.accept = category
+        ? META_MEDIA_GUIDELINES[category].acceptAttr
+        : 'image/jpeg,image/png,image/webp,video/mp4,video/3gpp,video/quicktime,video/webm,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,audio/*';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const inferred = inferClientMediaType(file);
+    const chosenCategory = expectedUploadCategory;
+
+    if (chosenCategory && inferred !== chosenCategory) {
+      setMediaUploadError(
+        `Please select a valid ${chosenCategory.toLowerCase()} file (${META_MEDIA_GUIDELINES[chosenCategory].acceptedFormats}).`
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    if (inferred !== 'AUDIO') {
+      const rule = META_MEDIA_GUIDELINES[inferred];
+      if (file.size > rule.maxUploadBytes) {
+        setMediaUploadError(
+          `File is ${(file.size / (1024 * 1024)).toFixed(1)} MB. Max allowed for ${inferred} is ${Math.round(rule.maxUploadBytes / (1024 * 1024))} MB.`
+        );
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
+      }
+    }
+
+    setSelectedFile(file);
+    setUploadedMedia(null);
+    setMediaUploadError(null);
+    setIsUploadingMedia(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (chosenCategory) {
+        formData.append('expected_type', chosenCategory);
+      }
+      const res = await api.postFormData('/inbox/upload-media', formData);
+      setUploadedMedia({
+        file_path: res.file_path,
+        file_name: res.file_name,
+        file_type: res.file_type,
+        file_size: res.file_size,
+        media_type: res.media_type,
+        warning: res.warning || null,
+        notice: res.notice || null,
+      });
+    } catch (err: any) {
+      setSelectedFile(null);
+      setMediaUploadError(err.message || 'Failed to upload & validate media against Meta guidelines.');
+    } finally {
+      setIsUploadingMedia(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   };
 
   const removeSelectedFile = () => {
     setSelectedFile(null);
+    setUploadedMedia(null);
+    setMediaUploadError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -247,15 +332,30 @@ export default function ChatWindow({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!inputText.trim() && !selectedFile) || isSending) return;
+    if ((!inputText.trim() && !uploadedMedia && !selectedFile) || isSending || isUploadingMedia) {
+      return;
+    }
 
     setIsSending(true);
     try {
       scrollOnSendRef.current = true;
       if (activeTab === 'note') {
         await onSendNote(inputText);
+      } else if (uploadedMedia) {
+        const msgType = String(uploadedMedia.media_type || 'DOCUMENT').toLowerCase();
+        await onSendMessage(inputText, msgType, null, {
+          preuploaded_media: uploadedMedia,
+        });
       } else {
-        const msgType = selectedFile ? (selectedFile.type.startsWith('image/') ? 'image' : 'document') : 'text';
+        const msgType = selectedFile
+          ? selectedFile.type.startsWith('image/')
+            ? 'image'
+            : selectedFile.type.startsWith('video/')
+              ? 'video'
+              : selectedFile.type.startsWith('audio/')
+                ? 'audio'
+                : 'document'
+          : 'text';
         await onSendMessage(inputText, msgType, selectedFile);
       }
       setInputText('');
@@ -274,6 +374,7 @@ export default function ChatWindow({
       templateName: string;
       templateLanguage: string;
       components?: any[];
+      mediaHeader?: TemplateMediaHeaderSelection | null;
     }
   ) => {
     setIsSending(true);
@@ -288,6 +389,7 @@ export default function ChatWindow({
               template_name: templateData.templateName,
               template_language: templateData.templateLanguage,
               components: templateData.components,
+              ...(templateData.mediaHeader ? { media_header: templateData.mediaHeader } : {}),
             }
           : undefined
       );
@@ -742,15 +844,44 @@ export default function ChatWindow({
                   {/* Media Attachment Previews */}
                   {hasAttachments && (
                     <div className="space-y-1.5 mb-1.5">
-                      {msg.attachments && msg.attachments.length > 0 ? (
-                        msg.attachments.map((att) => {
+                      {(() => {
+                        const attItems =
+                          msg.attachments && msg.attachments.length > 0
+                            ? msg.attachments.map((att) => ({
+                                key: String(att.id),
+                                file_path: att.file_path,
+                                file_name: att.file_name,
+                                file_type: att.file_type || '',
+                                file_size: att.file_size,
+                              }))
+                            : [
+                                {
+                                  key: 'meta',
+                                  file_path: msg.metadata.attachment_url,
+                                  file_name: msg.metadata.file_name || 'Attached File',
+                                  file_type: msg.metadata.mime_type || '',
+                                  file_size: msg.metadata.file_size || 0,
+                                },
+                              ];
+
+                        return attItems.map((att) => {
                           const fileUrl = getMediaUrl(att.file_path);
-                          const isImage = att.file_type.startsWith('image/');
+                          const mimeLower = att.file_type.toLowerCase();
+                          const pathLower = fileUrl.toLowerCase();
+                          const isImage =
+                            mimeLower.startsWith('image/') ||
+                            /\.(jpg|jpeg|png|webp|gif)(\?|$)/.test(pathLower);
+                          const isVideo =
+                            mimeLower.startsWith('video/') ||
+                            /\.(mp4|mov|webm|3gp)(\?|$)/.test(pathLower);
+                          const isAudio =
+                            mimeLower.startsWith('audio/') ||
+                            /\.(mp3|ogg|aac|m4a|amr|opus)(\?|$)/.test(pathLower);
 
                           if (isImage) {
                             return (
                               <div
-                                key={att.id}
+                                key={att.key}
                                 className="rounded-md overflow-hidden max-w-sm border border-black/10"
                               >
                                 <img
@@ -763,9 +894,33 @@ export default function ChatWindow({
                             );
                           }
 
+                          if (isVideo) {
+                            return (
+                              <div
+                                key={att.key}
+                                className="rounded-md overflow-hidden max-w-sm border border-black/10 bg-black"
+                              >
+                                <video
+                                  src={fileUrl}
+                                  controls
+                                  preload="metadata"
+                                  className="w-full max-h-64 rounded-md"
+                                />
+                              </div>
+                            );
+                          }
+
+                          if (isAudio) {
+                            return (
+                              <div key={att.key} className="py-1">
+                                <audio src={fileUrl} controls className="w-64 max-w-full" />
+                              </div>
+                            );
+                          }
+
                           return (
                             <a
-                              key={att.id}
+                              key={att.key}
                               href={fileUrl}
                               target="_blank"
                               rel="noopener noreferrer"
@@ -779,36 +934,18 @@ export default function ChatWindow({
                                 <FileText className="w-4 h-4 shrink-0 text-[#008069]" />
                                 <div className="truncate">
                                   <div className="font-semibold truncate">{att.file_name}</div>
-                                  <div className="text-[10px] text-[#667781]">
-                                    {(att.file_size / 1024).toFixed(1)} KB
-                                  </div>
+                                  {att.file_size > 0 && (
+                                    <div className="text-[10px] text-[#667781]">
+                                      {(att.file_size / 1024).toFixed(1)} KB
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                               <Download className="w-4 h-4 shrink-0 text-[#54656f]" />
                             </a>
                           );
-                        })
-                      ) : (
-                        // Metadata fallback
-                        <a
-                          href={getMediaUrl(msg.metadata.attachment_url)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`p-2 rounded-lg flex items-center justify-between gap-3 border text-xs transition ${
-                            isInbound
-                              ? 'bg-[#f0f2f5] border-slate-200 text-[#111b21]'
-                              : 'bg-[#c8f3c0] border-[#a8e29e] text-[#111b21]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <FileText className="w-4 h-4 shrink-0 text-[#008069]" />
-                            <span className="truncate">
-                              {msg.metadata.file_name || 'Attached File'}
-                            </span>
-                          </div>
-                          <Download className="w-4 h-4 shrink-0 text-[#54656f]" />
-                        </a>
-                      )}
+                        });
+                      })()}
                     </div>
                   )}
 
@@ -951,8 +1088,8 @@ export default function ChatWindow({
 
       {/* 4. Compact WhatsApp Composer */}
       <div className="bg-[#f0f2f5] border-t border-slate-200/90 px-3 py-2 shrink-0">
-        {/* Compact Mode Tabs */}
-        <div className="flex items-center justify-between gap-2 mb-1.5">
+        {/* Compact Mode Tabs + Quick Media Upload & Meta Guidelines Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -980,34 +1117,187 @@ export default function ChatWindow({
             </button>
           </div>
 
-          {!waWindow.can_send_freeform && activeTab === 'message' && (
-            <button
-              type="button"
-              onClick={() => setShowTemplateModal(true)}
-              className="text-[10px] font-semibold text-rose-700 bg-rose-100/80 hover:bg-rose-100 px-2 py-0.5 rounded-md border border-rose-200 transition"
-            >
-              Window Closed · Send Template
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeTab === 'message' && waWindow.can_send_freeform && (
+              <>
+                <button
+                  type="button"
+                  disabled={isUploadingMedia}
+                  onClick={() => openMediaPicker('IMAGE')}
+                  className="px-2 py-0.5 bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition disabled:opacity-50"
+                  title="Upload Image (JPG/PNG/WEBP, max 5 MB)"
+                >
+                  <ImageIcon className="w-3 h-3 text-blue-600" />
+                  <span>Image</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isUploadingMedia}
+                  onClick={() => openMediaPicker('VIDEO')}
+                  className="px-2 py-0.5 bg-white hover:bg-purple-50 text-slate-700 hover:text-purple-700 border border-slate-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition disabled:opacity-50"
+                  title="Upload Video (MP4/MOV/WEBM, auto-optimized <= 16 MB)"
+                >
+                  <Video className="w-3 h-3 text-purple-600" />
+                  <span>Video</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isUploadingMedia}
+                  onClick={() => openMediaPicker('DOCUMENT')}
+                  className="px-2 py-0.5 bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition disabled:opacity-50"
+                  title="Upload Document (PDF/DOC/XLS/PPT/TXT, max 25 MB)"
+                >
+                  <FileText className="w-3 h-3 text-amber-600" />
+                  <span>Document</span>
+                </button>
+              </>
+            )}
+
+            {activeTab === 'message' && (
+              <button
+                type="button"
+                onClick={() => setShowMediaGuidelines((prev) => !prev)}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 border transition ${
+                  showMediaGuidelines
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                }`}
+                title="View Meta WhatsApp Cloud API media upload guidelines"
+              >
+                <Info className="w-3 h-3" />
+                <span>Meta Guidelines</span>
+              </button>
+            )}
+
+            {!waWindow.can_send_freeform && activeTab === 'message' && (
+              <button
+                type="button"
+                onClick={() => setShowTemplateModal(true)}
+                className="text-[10px] font-semibold text-rose-700 bg-rose-100/80 hover:bg-rose-100 px-2 py-0.5 rounded-md border border-rose-200 transition"
+              >
+                Window Closed · Send Template
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Selected File Attachment Chip */}
-        {selectedFile && (
-          <div className="mb-1.5 px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg flex items-center justify-between text-xs shadow-2xs">
-            <div className="flex items-center gap-2 truncate">
-              <FileText className="w-3.5 h-3.5 text-[#008069] shrink-0" />
-              <span className="font-semibold text-[#111b21] truncate">{selectedFile.name}</span>
-              <span className="text-[10px] text-[#667781] shrink-0">
-                ({(selectedFile.size / 1024).toFixed(1)} KB)
+        {/* Meta Media Guidelines Panel */}
+        {showMediaGuidelines && activeTab === 'message' && (
+          <div className="mb-2 p-2.5 bg-white border border-emerald-200 rounded-xl text-[11px] text-slate-700 space-y-1.5 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Meta WhatsApp Cloud API Media Guidelines</span>
               </span>
+              <button
+                type="button"
+                onClick={() => setShowMediaGuidelines(false)}
+                className="p-0.5 rounded text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {(['IMAGE', 'VIDEO', 'DOCUMENT'] as MetaMediaType[]).map((key) => {
+                const g = META_MEDIA_GUIDELINES[key];
+                return (
+                  <div key={key} className="p-2 bg-slate-50 rounded-lg border border-slate-200/80">
+                    <div className="font-bold text-slate-800">{g.title}</div>
+                    <div className="text-[10px] font-semibold text-emerald-700">{g.maxSizeLabel}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">{g.rules[0]}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Upload Validation Error */}
+        {mediaUploadError && (
+          <div className="mb-1.5 px-2.5 py-1.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-2">
+            <span>{mediaUploadError}</span>
             <button
               type="button"
-              onClick={removeSelectedFile}
-              className="p-0.5 rounded hover:bg-slate-100 text-slate-500 transition shrink-0"
+              onClick={() => setMediaUploadError(null)}
+              className="p-0.5 text-rose-400 hover:text-rose-700 shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          </div>
+        )}
+
+        {/* Selected / Processed Media Preview Chip */}
+        {(selectedFile || uploadedMedia) && (
+          <div className="mb-1.5 p-2 bg-white border border-emerald-200 rounded-xl space-y-1.5 shadow-2xs">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {uploadedMedia?.media_type === 'IMAGE' ? (
+                  <img
+                    src={uploadedMedia.file_path}
+                    alt={uploadedMedia.file_name}
+                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                  />
+                ) : uploadedMedia?.media_type === 'VIDEO' ? (
+                  <video
+                    src={uploadedMedia.file_path}
+                    controls
+                    className="w-24 h-14 rounded-lg bg-black border border-slate-200 shrink-0"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-[#008069] flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4" />
+                  </div>
+                )}
+
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#111b21] truncate">
+                    {uploadedMedia?.file_name || selectedFile?.name}
+                  </div>
+                  <div className="text-[10px] text-[#667781] flex items-center gap-1.5">
+                    {isUploadingMedia ? (
+                      <span className="text-emerald-700 font-semibold">
+                        Uploading &amp; optimizing for Meta WhatsApp...
+                      </span>
+                    ) : (
+                      <>
+                        <span>
+                          {(((uploadedMedia?.file_size ?? selectedFile?.size) || 0) / 1024).toFixed(1)} KB
+                        </span>
+                        {uploadedMedia?.media_type && (
+                          <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-semibold">
+                            {uploadedMedia.media_type}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={removeSelectedFile}
+                className="p-1 rounded hover:bg-slate-100 text-slate-500 transition shrink-0"
+                title="Remove attachment"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {uploadedMedia?.warning && (
+              <div className="px-2 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-[10px]">
+                <strong>Compatibility Warning:</strong> {uploadedMedia.warning}
+              </div>
+            )}
+
+            {uploadedMedia?.notice && (
+              <div className="px-2 py-1 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-[10px] flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
+                <span>
+                  <strong>WhatsApp Ready:</strong> {uploadedMedia.notice}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
@@ -1018,16 +1308,16 @@ export default function ChatWindow({
             ref={fileInputRef}
             onChange={handleFileSelect}
             className="hidden"
-            accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,audio/*,video/*"
+            accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,audio/*,video/*"
           />
 
           {/* Paperclip Attachment Button */}
           {activeTab === 'message' && (
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={!waWindow.can_send_freeform}
-              title="Attach photo, document, PDF or audio"
+              onClick={() => openMediaPicker(null)}
+              disabled={!waWindow.can_send_freeform || isUploadingMedia}
+              title="Attach image, video, document, or audio"
               className="w-9 h-9 flex items-center justify-center text-[#54656f] hover:text-[#111b21] hover:bg-black/5 rounded-full transition shrink-0 disabled:opacity-40"
             >
               <Paperclip className="w-4 h-4" />
@@ -1055,7 +1345,7 @@ export default function ChatWindow({
                 activeTab === 'note'
                   ? 'Write internal team note (@Rahul please check)...'
                   : waWindow.can_send_freeform
-                  ? 'Type a message'
+                  ? 'Type a message or caption'
                   : '24h window closed — use Send Template above'
               }
               disabled={!waWindow.can_send_freeform && activeTab === 'message'}
@@ -1066,8 +1356,9 @@ export default function ChatWindow({
           <button
             type="submit"
             disabled={
-              (!inputText.trim() && !selectedFile) ||
+              (!inputText.trim() && !uploadedMedia && !selectedFile) ||
               isSending ||
+              isUploadingMedia ||
               (!waWindow.can_send_freeform && activeTab === 'message')
             }
             className={`w-9 h-9 rounded-full text-white flex items-center justify-center transition shadow-xs disabled:opacity-40 shrink-0 ${

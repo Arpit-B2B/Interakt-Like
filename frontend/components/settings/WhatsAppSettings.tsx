@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
-import { Smartphone, CheckCircle2, Copy, Activity, ShieldCheck, AlertCircle, RefreshCw } from 'lucide-react';
+import { Smartphone, CheckCircle2, Copy, Activity, ShieldCheck, AlertCircle } from 'lucide-react';
 
 export default function WhatsAppSettings() {
   const [account, setAccount] = useState<any>(null);
@@ -10,6 +10,10 @@ export default function WhatsAppSettings() {
   const [wabaId, setWabaId] = useState('');
   const [displayNumber, setDisplayNumber] = useState('');
   const [accessToken, setAccessToken] = useState('');
+  const [webhookVerifyToken, setWebhookVerifyToken] = useState('');
+  const [appOrigin, setAppOrigin] = useState(
+    (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '')
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
@@ -24,6 +28,7 @@ export default function WhatsAppSettings() {
         setPhoneNumberId(res.account.phone_number_id || '');
         setWabaId(res.account.whatsapp_business_account_id || '');
         setDisplayNumber(res.account.display_phone_number || '');
+        setWebhookVerifyToken(res.account.webhook_verify_token || '');
       }
     } catch (err) {
       console.error('Fetch account error:', err);
@@ -32,6 +37,12 @@ export default function WhatsAppSettings() {
 
   useEffect(() => {
     fetchAccount();
+    const configured = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '');
+    if (configured) {
+      setAppOrigin(configured);
+    } else if (typeof window !== 'undefined') {
+      setAppOrigin(window.location.origin.replace(/\/$/, ''));
+    }
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -44,9 +55,12 @@ export default function WhatsAppSettings() {
         whatsapp_business_account_id: wabaId,
         display_phone_number: displayNumber,
         access_token: accessToken || undefined,
-        webhook_verify_token: account?.webhook_verify_token || 'waba_webhook_secret_token',
+        webhook_verify_token: webhookVerifyToken.trim() || undefined,
       });
       setAccount(res.data);
+      if (res.data?.webhook_verify_token) {
+        setWebhookVerifyToken(res.data.webhook_verify_token);
+      }
       setAccessToken('');
       alert('WhatsApp Cloud API credentials saved successfully!');
       // Auto run test to verify with Meta
@@ -74,11 +88,12 @@ export default function WhatsAppSettings() {
     }
   };
 
-  // The active public ngrok tunnel URL for Meta Webhooks
-  const ngrokTunnelUrl = 'https://scuttle-surfboard-sixteen.ngrok-free.dev/api/webhooks/whatsapp';
-  const verifyToken = account?.webhook_verify_token || 'waba_webhook_secret_token';
+  const callbackUrl = appOrigin ? `${appOrigin}/api/webhooks/whatsapp` : '/api/webhooks/whatsapp';
+  const isHttpsCallback = callbackUrl.startsWith('https://');
+  const displayVerifyToken = webhookVerifyToken || account?.webhook_verify_token || '';
 
   const copyText = (text: string, type: 'url' | 'token') => {
+    if (!text) return;
     navigator.clipboard.writeText(text);
     if (type === 'url') {
       setCopiedUrl(true);
@@ -194,7 +209,7 @@ export default function WhatsAppSettings() {
               <input
                 type="text"
                 required
-                placeholder="+1 4708861287"
+                placeholder="+91 98XXXXXXXX"
                 value={displayNumber}
                 onChange={(e) => setDisplayNumber(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
@@ -218,6 +233,19 @@ export default function WhatsAppSettings() {
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Webhook Verify Token
+            </label>
+            <input
+              type="text"
+              placeholder="Leave blank to auto-generate or use server WHATSAPP_WEBHOOK_VERIFY_TOKEN"
+              value={webhookVerifyToken}
+              onChange={(e) => setWebhookVerifyToken(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+            />
           </div>
 
           <div className="flex items-center justify-between pt-2">
@@ -245,31 +273,37 @@ export default function WhatsAppSettings() {
       {/* 2. Webhook Instructions Card */}
       <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
         <div className="flex items-center justify-between mb-1">
-          <h3 className="font-bold text-slate-900 text-sm">Meta Webhook Configuration (ngrok Live Tunnel)</h3>
-          <span className="px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[10px] font-bold">
-            Tunnel Active
+          <h3 className="font-bold text-slate-900 text-sm">Meta Webhook Configuration</h3>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+              isHttpsCallback
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-amber-50 text-amber-700 border-amber-200'
+            }`}
+          >
+            {isHttpsCallback ? 'HTTPS Endpoint Ready' : 'HTTPS Required in Production'}
           </span>
         </div>
         <p className="text-xs text-slate-500 mb-4">
           Copy these values into your Meta Developer Portal under{' '}
-          <strong>WhatsApp &gt; Configuration &gt; Webhook</strong>.
+          <strong>WhatsApp &gt; Configuration &gt; Webhook</strong> and subscribe to <strong>messages</strong>.
         </p>
 
         <div className="space-y-3">
           <div>
             <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">
-              Callback URL (Public HTTPS via ngrok)
+              Callback URL (Paste in Meta Developer Portal)
             </label>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 readOnly
-                value={ngrokTunnelUrl}
+                value={callbackUrl}
                 className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-mono font-bold"
               />
               <button
                 type="button"
-                onClick={() => copyText(ngrokTunnelUrl, 'url')}
+                onClick={() => copyText(callbackUrl, 'url')}
                 className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1"
               >
                 <Copy className="w-3.5 h-3.5" />
@@ -277,7 +311,8 @@ export default function WhatsAppSettings() {
               </button>
             </div>
             <p className="text-[10px] text-slate-400 mt-1">
-              * Do not use localhost in Meta — Meta requires this public HTTPS tunnel URL to deliver real-time messages.
+              * Meta requires a live public HTTPS URL with a valid SSL certificate. Configure{' '}
+              <code>NEXT_PUBLIC_APP_URL</code> in your server environment file.
             </p>
           </div>
 
@@ -287,13 +322,15 @@ export default function WhatsAppSettings() {
               <input
                 type="text"
                 readOnly
-                value={verifyToken}
+                value={displayVerifyToken}
+                placeholder="Save a Webhook Verify Token above or set WHATSAPP_WEBHOOK_VERIFY_TOKEN"
                 className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 font-mono font-bold"
               />
               <button
                 type="button"
-                onClick={() => copyText(verifyToken, 'token')}
-                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1"
+                disabled={!displayVerifyToken}
+                onClick={() => copyText(displayVerifyToken, 'token')}
+                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>{copiedToken ? 'Copied!' : 'Copy'}</span>

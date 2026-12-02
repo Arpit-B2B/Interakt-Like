@@ -1,9 +1,16 @@
 import { NextResponse } from 'next/server';
 import { queryOne, execute, parseJson } from '@/lib/server/db';
-import { verifyPassword, createSanctumToken } from '@/lib/server/auth';
+import {
+  verifyPassword,
+  createSanctumToken,
+  ensureUsersCampaignAccessColumn,
+  resolveUserRoleAndPermissions,
+  getUserDepartmentScope,
+} from '@/lib/server/auth';
 
 export async function POST(request: Request) {
   try {
+    await ensureUsersCampaignAccessColumn();
     const body = await request.json();
     const { email, password } = body;
 
@@ -15,9 +22,11 @@ export async function POST(request: Request) {
     }
 
     const user = await queryOne<any>(
-      `SELECT u.*, t.id as t_id, t.name as t_name, t.slug as t_slug, t.status as t_status, t.settings as t_settings
+      `SELECT u.*, t.id as t_id, t.name as t_name, t.slug as t_slug, t.status as t_status, t.settings as t_settings,
+              tm.id as team_id_val, tm.name as team_name_val, tm.leader_id as team_leader_id_val
        FROM users u
        LEFT JOIN tenants t ON u.tenant_id = t.id
+       LEFT JOIN teams tm ON u.team_id = tm.id
        WHERE u.email = ?`,
       [email]
     );
@@ -61,7 +70,15 @@ export async function POST(request: Request) {
     }
 
     const token = await createSanctumToken(user.id);
-    const permissions = parseJson(user.permissions, []);
+    const { roleName, permissions } = await resolveUserRoleAndPermissions(user, tenantId);
+    const team = user.team_id_val
+      ? {
+          id: user.team_id_val,
+          name: user.team_name_val,
+          leader_id: user.team_leader_id_val,
+        }
+      : null;
+    const departmentScope = getUserDepartmentScope({ role: roleName, team });
 
     return NextResponse.json({
       message: 'Logged in successfully',
@@ -70,13 +87,20 @@ export async function POST(request: Request) {
         id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role,
+        role: roleName,
         status: user.status,
+        can_send_campaigns:
+          roleName === 'System Admin'
+            ? true
+            : Number(user.can_send_campaigns ?? 1) !== 0 && user.can_send_campaigns !== false,
         avatar: user.avatar,
         phone: user.phone,
-        permissions: Array.isArray(permissions) ? permissions : Object.keys(permissions || {}),
+        permissions,
         tenant_id: tenantId,
         tenant_name: tenantName,
+        team_id: user.team_id,
+        team,
+        department_scope: departmentScope,
       },
       tenant: tenantId
         ? {

@@ -22,6 +22,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  canUseCampaigns?: boolean;
 }
 
 interface PreviewSummary {
@@ -32,7 +33,12 @@ interface PreviewSummary {
   ready_to_import: number;
 }
 
-export default function ImportContactsModal({ isOpen, onClose, onSuccess }: Props) {
+export default function ImportContactsModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  canUseCampaigns = true,
+}: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -54,10 +60,14 @@ export default function ImportContactsModal({ isOpen, onClose, onSuccess }: Prop
 
   useEffect(() => {
     if (isOpen) {
-      loadGroups();
+      if (canUseCampaigns) {
+        loadGroups();
+      } else {
+        setGroups([]);
+      }
       resetState();
     }
-  }, [isOpen]);
+  }, [isOpen, canUseCampaigns]);
 
   const loadGroups = async () => {
     try {
@@ -504,23 +514,25 @@ export default function ImportContactsModal({ isOpen, onClose, onSuccess }: Prop
                 </label>
 
                 {/* Optional Group assignment */}
-                <div className="flex items-center gap-3 pt-2 border-t border-slate-200">
-                  <span className="font-bold text-slate-700 shrink-0">
-                    Assign all to Contact Group:
-                  </span>
-                  <select
-                    value={selectedGroupId}
-                    onChange={(e) => setSelectedGroupId(e.target.value)}
-                    className="flex-1 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="">-- No specific group (use CSV column or none) --</option>
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} ({g.member_count} contacts)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {canUseCampaigns && (
+                  <div className="flex items-center gap-3 pt-2 border-t border-slate-200">
+                    <span className="font-bold text-slate-700 shrink-0">
+                      Assign all to Contact Group:
+                    </span>
+                    <select
+                      value={selectedGroupId}
+                      onChange={(e) => setSelectedGroupId(e.target.value)}
+                      className="flex-1 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value="">-- No specific group (use CSV column or none) --</option>
+                      {groups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.member_count} contacts)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
           )}

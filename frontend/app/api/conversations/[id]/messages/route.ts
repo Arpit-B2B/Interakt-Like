@@ -1,7 +1,4 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
-import crypto from 'crypto';
 import {
   requireAuth,
   userCanAccessConversation,
@@ -9,7 +6,15 @@ import {
   isDepartmentScopedUser,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString, parseJson } from '@/lib/server/db';
-import { getWindowDetails, sendMetaWhatsAppMessage } from '@/lib/server/whatsapp';
+import {
+  getWindowDetails,
+  sendMetaWhatsAppMessage,
+  resolvePublicMediaUrl,
+  getRequestBaseUrl,
+  uploadMediaToMeta,
+  resolveTemplateMediaHeaderParam,
+} from '@/lib/server/whatsapp';
+import { MediaUploadValidationError, processAndSaveUploadedMedia } from '@/lib/server/media';
 
 export const dynamic = 'force-dynamic';
 
@@ -143,11 +148,15 @@ export async function POST(
     let messageType: string = 'text';
     let metadata: any = null;
     let uploadedFile: File | null = null;
+    let expectedUploadType: string | null = null;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
       messageText = (formData.get('message') as string) || null;
       messageType = (formData.get('message_type') as string) || 'text';
+      expectedUploadType = formData.get('expected_type')
+        ? String(formData.get('expected_type'))
+        : null;
       const metaRaw = formData.get('metadata') as string;
       if (metaRaw) {
         metadata = parseJson(metaRaw, null);
@@ -160,7 +169,19 @@ export async function POST(
       metadata = json.metadata || null;
     }
 
-    if (!uploadedFile && !messageText) {
+    const preuploaded = metadata?.preuploaded_media;
+    const preuploadedPath =
+      typeof preuploaded?.file_path === 'string' &&
+      /^\/(storage|samples)\//.test(preuploaded.file_path) &&
+      !preuploaded.file_path.includes('..')
+        ? preuploaded.file_path
+        : null;
+    const externalMediaUrl =
+      typeof metadata?.media_url === 'string' && /^https?:\/\//i.test(metadata.media_url)
+        ? metadata.media_url.trim()
+        : null;
+
+    if (!uploadedFile && !preuploadedPath && !externalMediaUrl && !messageText) {
       return NextResponse.json(
         { message: 'Please provide a message or attach a file.' },
         { status: 422 }
@@ -183,51 +204,60 @@ export async function POST(
       file_type: string;
       file_size: number;
     } | null = null;
+    let mediaWarning: string | null = null;
+    let mediaNotice: string | null = null;
+    let resolvedExternalMediaUrl: string | null = externalMediaUrl;
 
     if (uploadedFile && uploadedFile.size > 0) {
-      const origName = uploadedFile.name;
-      const mime = uploadedFile.type || 'application/octet-stream';
-      const size = uploadedFile.size;
-
-      if (mime.startsWith('image/')) {
-        messageType = 'image';
-      } else if (mime.startsWith('audio/')) {
-        messageType = 'audio';
-      } else if (mime.startsWith('video/')) {
-        messageType = 'video';
-      } else {
+      try {
+        const processed = await processAndSaveUploadedMedia({
+          file: uploadedFile,
+          tenantId: user.tenant_id,
+          folder: 'attachments',
+          expectedType: expectedUploadType,
+          allowAudio: true,
+        });
+        messageType = processed.media_type.toLowerCase();
+        attachmentData = {
+          file_name: processed.file_name,
+          file_path: processed.file_path,
+          file_type: processed.file_type,
+          file_size: processed.file_size,
+        };
+        mediaWarning = processed.warning;
+        mediaNotice = processed.notice;
+      } catch (uploadErr: any) {
+        if (uploadErr instanceof MediaUploadValidationError) {
+          return NextResponse.json({ message: uploadErr.message }, { status: uploadErr.status });
+        }
+        throw uploadErr;
+      }
+    } else if (preuploadedPath) {
+      const mType = String(preuploaded?.media_type || messageType || 'document').toUpperCase();
+      messageType =
+        mType === 'IMAGE'
+          ? 'image'
+          : mType === 'VIDEO'
+            ? 'video'
+            : mType === 'AUDIO'
+              ? 'audio'
+              : 'document';
+      attachmentData = {
+        file_name: String(preuploaded?.file_name || 'attachment'),
+        file_path: preuploadedPath,
+        file_type: String(preuploaded?.file_type || 'application/octet-stream'),
+        file_size: Number(preuploaded?.file_size || 0),
+      };
+      mediaWarning = preuploaded?.warning || null;
+      mediaNotice = preuploaded?.notice || null;
+    } else if (resolvedExternalMediaUrl && messageType !== 'template') {
+      if (!['image', 'video', 'audio', 'document'].includes(messageType)) {
         messageType = 'document';
       }
-
-      // Save file to public/storage/attachments/<tenant_id>/<year>/<month>/<safe_name>
-      const now = new Date();
-      const year = now.getFullYear();
-      const month = String(now.getMonth() + 1).padStart(2, '0');
-      const relDir = path.join('storage', 'attachments', String(user.tenant_id), String(year), month);
-      const publicDir = path.join(process.cwd(), 'public', relDir);
-
-      await fs.promises.mkdir(publicDir, { recursive: true });
-
-      const safeBase = path.basename(origName).replace(/[^a-zA-Z0-9.\-_]/g, '_');
-      const randomPrefix = crypto.randomBytes(4).toString('hex');
-      const fileName = `${randomPrefix}_${safeBase}`;
-      const filePath = path.join(publicDir, fileName);
-
-      const arrayBuffer = await uploadedFile.arrayBuffer();
-      await fs.promises.writeFile(filePath, Buffer.from(arrayBuffer));
-
-      const publicUrl = `/${relDir.replace(/\\/g, '/')}/${fileName}`;
-
-      attachmentData = {
-        file_name: origName,
-        file_path: publicUrl,
-        file_type: mime,
-        file_size: size,
-      };
     }
 
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const metaPayload = {
+    const metaPayload: Record<string, any> = {
       ...(metadata || {}),
       ...(attachmentData
         ? {
@@ -236,10 +266,62 @@ export async function POST(
             file_size: attachmentData.file_size,
             mime_type: attachmentData.file_type,
           }
-        : {}),
+        : resolvedExternalMediaUrl
+          ? {
+              attachment_url: resolvedExternalMediaUrl,
+              file_name: metadata?.file_name || resolvedExternalMediaUrl.split('/').pop()?.split('?')[0] || 'attachment',
+              mime_type:
+                messageType === 'image'
+                  ? 'image/jpeg'
+                  : messageType === 'video'
+                    ? 'video/mp4'
+                    : 'application/pdf',
+            }
+          : {}),
     };
+    delete metaPayload.preuploaded_media;
 
     const finalMessageText = messageText || attachmentData?.file_name || '';
+
+    // Resolve template header media via Meta Media API (handles IMAGE/VIDEO/DOCUMENT uploads & URLs cleanly)
+    let resolvedTemplateComponents = messageType === 'template' ? metadata?.components : undefined;
+    if (messageType === 'template' && metadata?.media_header?.type) {
+      const resolvedHeader = await resolveTemplateMediaHeaderParam({
+        tenantId: user.tenant_id,
+        headerType: metadata.media_header.type,
+        mediaHeader: metadata.media_header,
+        fallbackBaseUrl: getRequestBaseUrl(request),
+      });
+
+      if (resolvedHeader.headerParam) {
+        const existingComponents = Array.isArray(resolvedTemplateComponents)
+          ? resolvedTemplateComponents.filter(
+              (c: any) => String(c?.type || '').toLowerCase() !== 'header'
+            )
+          : [];
+        resolvedTemplateComponents = [
+          { type: 'header', parameters: [resolvedHeader.headerParam] },
+          ...existingComponents,
+        ];
+        metaPayload.components = resolvedTemplateComponents;
+      }
+
+      if (resolvedHeader.attachmentMeta) {
+        metaPayload.attachment_url = resolvedHeader.attachmentMeta.attachment_url;
+        metaPayload.file_name = resolvedHeader.attachmentMeta.file_name;
+        metaPayload.file_size = resolvedHeader.attachmentMeta.file_size;
+        metaPayload.mime_type = resolvedHeader.attachmentMeta.mime_type;
+
+        if (resolvedHeader.attachmentMeta.is_local_file) {
+          attachmentData = {
+            file_name: resolvedHeader.attachmentMeta.file_name,
+            file_path: resolvedHeader.attachmentMeta.attachment_url,
+            file_type: resolvedHeader.attachmentMeta.mime_type || 'application/octet-stream',
+            file_size: Number(resolvedHeader.attachmentMeta.file_size || 0),
+          };
+        }
+      }
+    }
 
     // Dispatch directly to Meta WhatsApp Cloud API
     let metaMessageId: string | null = null;
@@ -250,7 +332,7 @@ export async function POST(
       const scopedUser = isDepartmentScopedUser(user);
       let templateName = isTemplate ? metadata?.template_name : undefined;
       let templateLanguage = isTemplate ? (metadata?.template_language || 'en_US') : undefined;
-      let components = isTemplate ? metadata?.components : undefined;
+      const components = isTemplate ? resolvedTemplateComponents : undefined;
 
       if (isTemplate && scopedUser) {
         if (templateName) {
@@ -290,6 +372,35 @@ export async function POST(
         }
       }
 
+      let resolvedMediaId: string | undefined;
+      let resolvedMediaUrl: string | undefined = resolvedExternalMediaUrl || undefined;
+      if (!isTemplate && attachmentData?.file_path) {
+        const metaUpload = await uploadMediaToMeta({
+          tenantId: user.tenant_id,
+          localFilePath: attachmentData.file_path,
+          mimeType: attachmentData.file_type,
+          fileName: attachmentData.file_name,
+        });
+        if (metaUpload.success && metaUpload.mediaId) {
+          resolvedMediaId = metaUpload.mediaId;
+        } else {
+          try {
+            resolvedMediaUrl = await resolvePublicMediaUrl(
+              attachmentData.file_path,
+              getRequestBaseUrl(request)
+            );
+          } catch {
+            return NextResponse.json(
+              {
+                message: `Meta API Error: ${metaUpload.error || 'Failed to upload media to WhatsApp Cloud API.'}`,
+                code: 'META_MEDIA_UPLOAD_FAILED',
+              },
+              { status: 422 }
+            );
+          }
+        }
+      }
+
       const metaResult = await sendMetaWhatsAppMessage({
         tenantId: user.tenant_id,
         toPhone: conversation.contact_phone,
@@ -299,9 +410,9 @@ export async function POST(
         templateLanguage,
         components,
         skipTemplateFallback: scopedUser,
-        mediaUrl: attachmentData?.file_path
-          ? `https://scuttle-surfboard-sixteen.ngrok-free.dev${attachmentData.file_path}`
-          : undefined,
+        mediaId: resolvedMediaId,
+        mediaUrl: resolvedMediaUrl,
+        fileName: attachmentData?.file_name || metadata?.file_name,
       });
 
       if (metaResult.success && metaResult.metaMessageId) {
@@ -325,7 +436,7 @@ export async function POST(
         if (errMsg.includes('131030') || errMsg.toLowerCase().includes('recipient')) {
           return NextResponse.json(
             {
-              message: `Meta Cloud API (Dev Mode): ${conversation.contact_phone} is not added as a verified recipient in your Meta Developer App.`,
+              message: `Meta Cloud API (#131030): ${conversation.contact_phone} is not allowed as a recipient on this Meta WhatsApp account.`,
               code: 'META_RECIPIENT_NOT_ALLOWED',
             },
             { status: 422 }
@@ -389,6 +500,8 @@ export async function POST(
     return NextResponse.json(
       {
         message: 'Message sent successfully',
+        media_warning: mediaWarning,
+        media_notice: mediaNotice,
         data: {
           id: messageId,
           tenant_id: user.tenant_id,

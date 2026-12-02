@@ -3,10 +3,13 @@
 import React, { useEffect, useState } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import StatCards from '@/components/dashboard/StatCards';
+import QuotaOverviewCard from '@/components/dashboard/QuotaOverviewCard';
 import CommunicationActivitySection from '@/components/dashboard/CommunicationActivitySection';
 import { StatCardSkeleton } from '@/components/ui/Skeleton';
 import { api } from '@/lib/apiClient';
 import { DashboardStats } from '@/lib/types';
+import { useAuth } from '@/context/AuthContext';
+import { canUserManageCampaignAccess, canUserSendCampaigns } from '@/lib/department';
 import {
   MessageSquare,
   ArrowRight,
@@ -19,6 +22,10 @@ import {
 import Link from 'next/link';
 
 export default function DashboardPage() {
+  const { user } = useAuth();
+  const isAdminUser = canUserManageCampaignAccess(user);
+  const canUseCampaigns = canUserSendCampaigns(user);
+
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [oppViewMode, setOppViewMode] = useState<'table' | 'list'>('table');
@@ -74,6 +81,14 @@ export default function DashboardPage() {
         ) : (
           <StatCards stats={stats} />
         )}
+
+        {/* Daily WhatsApp Quota (all users) & Admin Usage Leaderboard */}
+        <QuotaOverviewCard
+          quota={stats?.quota}
+          leaderboard={stats?.quota_leaderboard}
+          isAdmin={isAdminUser}
+          loading={loading}
+        />
 
         {/* Real Message Volume Activity Table/Chart & Team Queue Distribution */}
         <CommunicationActivitySection
@@ -250,21 +265,23 @@ export default function DashboardPage() {
                   <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600" />
                 </Link>
 
-                <Link
-                  href="/campaigns"
-                  className="p-3 rounded-xl bg-slate-50 hover:bg-purple-50 hover:text-purple-900 transition border border-slate-200/70 flex items-center justify-between group"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="p-2 bg-purple-500/10 text-purple-600 rounded-lg group-hover:bg-purple-500 group-hover:text-white transition">
-                      <Megaphone className="w-4 h-4" />
+                {canUseCampaigns && (
+                  <Link
+                    href="/campaigns"
+                    className="p-3 rounded-xl bg-slate-50 hover:bg-purple-50 hover:text-purple-900 transition border border-slate-200/70 flex items-center justify-between group"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 bg-purple-500/10 text-purple-600 rounded-lg group-hover:bg-purple-500 group-hover:text-white transition">
+                        <Megaphone className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">WhatsApp Campaigns</div>
+                        <div className="text-[10px] text-slate-500">Broadcast approved templates</div>
+                      </div>
                     </div>
-                    <div>
-                      <div className="text-xs font-bold text-slate-900">WhatsApp Campaigns</div>
-                      <div className="text-[10px] text-slate-500">Broadcast approved templates</div>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-purple-600" />
-                </Link>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-purple-600" />
+                  </Link>
+                )}
               </div>
             </div>
 

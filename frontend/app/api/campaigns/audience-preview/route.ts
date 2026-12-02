@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/server/auth';
+import { requireCampaignAccess } from '@/lib/server/auth';
 import { resolveCampaignAudience } from '@/lib/server/campaigns';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
-    const authOrResponse = await requireAuth(request);
+    const authOrResponse = await requireCampaignAccess(request);
     if (authOrResponse instanceof NextResponse) {
       return authOrResponse;
     }

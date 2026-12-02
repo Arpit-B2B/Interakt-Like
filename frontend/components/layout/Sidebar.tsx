@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser } from '@/lib/department';
+import { isScopedDepartmentUser, canUserSendCampaigns, canUserManageGroups } from '@/lib/department';
 import {
   LayoutDashboard,
   MessageSquare,
@@ -35,6 +35,8 @@ export default function Sidebar() {
   }, [pathname, isContactsActive]);
 
   const isScoped = isScopedDepartmentUser(user);
+  const canUseCampaigns = canUserSendCampaigns(user);
+  const canUseGroups = canUserManageGroups(user);
   const canManageSettings =
     !isScoped && (user?.role === 'System Admin' || user?.permissions?.includes('manage_settings'));
   const canManageTeam =
@@ -145,17 +147,19 @@ export default function Sidebar() {
                 <span>Contact List</span>
               </Link>
 
-              <Link
-                href="/contacts/groups"
-                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                  pathname.startsWith('/contacts/groups')
-                    ? 'text-emerald-400 font-bold bg-emerald-500/10'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
-                }`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                <span>Contact Groups</span>
-              </Link>
+              {canUseGroups && (
+                <Link
+                  href="/contacts/groups"
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                    pathname.startsWith('/contacts/groups')
+                      ? 'text-emerald-400 font-bold bg-emerald-500/10'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                  <span>Contact Groups</span>
+                </Link>
+              )}
 
               <Link
                 href="/contacts/opt-in-out"
@@ -173,19 +177,21 @@ export default function Sidebar() {
         </div>
 
         {/* WhatsApp Campaigns */}
-        <Link
-          href="/campaigns"
-          className={`flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-all ${
-            pathname.startsWith('/campaigns')
-              ? 'bg-emerald-500/15 text-emerald-400 font-semibold border border-emerald-500/20 shadow-sm'
-              : 'hover:bg-slate-800/80 hover:text-white'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            <Megaphone className={`w-4 h-4 ${pathname.startsWith('/campaigns') ? 'text-emerald-400' : 'text-slate-400'}`} />
-            <span>Campaigns</span>
-          </div>
-        </Link>
+        {canUseCampaigns && (
+          <Link
+            href="/campaigns"
+            className={`flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium transition-all ${
+              pathname.startsWith('/campaigns')
+                ? 'bg-emerald-500/15 text-emerald-400 font-semibold border border-emerald-500/20 shadow-sm'
+                : 'hover:bg-slate-800/80 hover:text-white'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              <Megaphone className={`w-4 h-4 ${pathname.startsWith('/campaigns') ? 'text-emerald-400' : 'text-slate-400'}`} />
+              <span>Campaigns</span>
+            </div>
+          </Link>
+        )}
 
         {/* Templates */}
         <Link

@@ -8,8 +8,9 @@ import RolesPermissionsSettings from '@/components/settings/RolesPermissionsSett
 import SubscriptionSettings from '@/components/settings/SubscriptionSettings';
 import ProfileSettings from '@/components/settings/ProfileSettings';
 import CrmIntegrationSettings from '@/components/settings/CrmIntegrationSettings';
+import CampaignAccessSettings from '@/components/settings/CampaignAccessSettings';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser } from '@/lib/department';
+import { isScopedDepartmentUser, canUserManageCampaignAccess } from '@/lib/department';
 import {
   Building2,
   Smartphone,
@@ -19,11 +20,13 @@ import {
   ShieldAlert,
   ArrowRight,
   Link2,
+  Megaphone,
 } from 'lucide-react';
 
 export default function SettingsPage() {
   const { user } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
+  const canManageCampaignAccess = canUserManageCampaignAccess(user);
 
   const canManageSettings =
     !isScoped &&
@@ -57,6 +60,12 @@ export default function SettingsPage() {
       label: 'Roles & Permissions',
       icon: ShieldCheck,
       visible: Boolean(canManageRoles),
+    },
+    {
+      id: 'campaign_access',
+      label: 'Campaign Access',
+      icon: Megaphone,
+      visible: Boolean(canManageCampaignAccess),
     },
     {
       id: 'crm',
@@ -142,6 +151,9 @@ export default function SettingsPage() {
           {activeTab === 'general' && canManageSettings && <GeneralSettings />}
           {activeTab === 'whatsapp' && canManageSettings && <WhatsAppSettings />}
           {activeTab === 'roles' && canManageRoles && <RolesPermissionsSettings />}
+          {activeTab === 'campaign_access' && canManageCampaignAccess && (
+            <CampaignAccessSettings onOpenRolesTab={() => setActiveTab('roles')} />
+          )}
           {activeTab === 'crm' && canManageSettings && <CrmIntegrationSettings />}
           {activeTab === 'profile' && <ProfileSettings />}
         </div>

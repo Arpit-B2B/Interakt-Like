@@ -12,6 +12,7 @@ export interface AuthenticatedUser {
   email: string;
   role: string;
   status: 'active' | 'inactive';
+  can_send_campaigns: boolean;
   phone: string | null;
   avatar: string | null;
   permissions: string[];
@@ -76,7 +77,93 @@ export async function revokeToken(tokenIdOrRaw: string): Promise<void> {
   await execute('DELETE FROM personal_access_tokens WHERE token = ? OR token = ?', [hash, tokenIdOrRaw]);
 }
 
+export async function ensureUsersCampaignAccessColumn(): Promise<void> {
+  const g = globalThis as any;
+  if (g.__ineraktUsersCampaignColReady) return;
+
+  try {
+    const cols = await query<any>("SHOW COLUMNS FROM users LIKE 'can_send_campaigns'");
+    if (cols.length === 0) {
+      await execute(
+        'ALTER TABLE users ADD COLUMN can_send_campaigns TINYINT(1) NOT NULL DEFAULT 1 AFTER status'
+      );
+    }
+    g.__ineraktUsersCampaignColReady = true;
+  } catch (err) {
+    console.warn('Could not ensure users.can_send_campaigns column:', err);
+  }
+}
+
+export async function resolveUserRoleAndPermissions(
+  userRow: Pick<any, 'id' | 'role' | 'role_id'>,
+  tenantId: number | null
+): Promise<{ roleId: number | null; roleName: string; permissions: string[] }> {
+  let roleRow = await queryOne<any>(
+    `SELECT r.id, r.name, r.display_name
+     FROM roles r
+     JOIN user_roles ur ON r.id = ur.role_id
+     WHERE ur.user_id = ?
+     LIMIT 1`,
+    [userRow.id]
+  );
+
+  if (!roleRow && userRow.role_id) {
+    roleRow = await queryOne<any>(
+      'SELECT id, name, display_name FROM roles WHERE id = ?',
+      [userRow.role_id]
+    );
+  }
+
+  if (!roleRow && userRow.role) {
+    roleRow = await queryOne<any>(
+      'SELECT id, name, display_name FROM roles WHERE name = ? AND (tenant_id = ? OR tenant_id IS NULL) LIMIT 1',
+      [userRow.role, tenantId]
+    );
+  }
+
+  let permissions: string[] = [];
+  let roleName = userRow.role;
+  let roleId: number | null = null;
+
+  if (roleRow) {
+    roleId = roleRow.id;
+    roleName = roleRow.name;
+
+    const permRows = await query<any>(
+      `SELECT p.name
+       FROM permissions p
+       JOIN role_has_permissions rhp ON p.id = rhp.permission_id
+       WHERE rhp.role_id = ?`,
+      [roleRow.id]
+    );
+    permissions = permRows.map((p) => p.name);
+  } else {
+    if (/* userRow.role === 'super_admin' || userRow.role === 'tenant_admin' || */ userRow.role === 'System Admin') {
+      permissions = [
+        'view_all_chats',
+        'manage_contacts',
+        'delete_contacts',
+        'manage_team',
+        'manage_settings',
+        'send_templates',
+        'view_reports',
+        'manage_roles',
+        'assign_chats',
+        'manage_campaigns',
+        'manage_groups',
+      ];
+    } else if (userRow.role === 'manager' || userRow.role === 'Sales LM' || userRow.role === 'Purchase LM' || userRow.role === 'Operations Head') {
+      permissions = ['view_all_chats', 'manage_contacts', 'send_templates', 'view_reports'];
+    } else {
+      permissions = ['manage_contacts', 'send_templates'];
+    }
+  }
+
+  return { roleId, roleName, permissions };
+}
+
 export async function getAuthContext(request: Request | NextRequest): Promise<AuthContext | null> {
+  await ensureUsersCampaignAccessColumn();
   const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -154,67 +241,7 @@ export async function getAuthContext(request: Request | NextRequest): Promise<Au
     return null;
   }
 
-  // RBAC: Dynamically resolve user's role and permissions through database tables
-  let roleRow = await queryOne<any>(
-    `SELECT r.id, r.name, r.display_name
-     FROM roles r
-     JOIN user_roles ur ON r.id = ur.role_id
-     WHERE ur.user_id = ?
-     LIMIT 1`,
-    [userRow.id]
-  );
-
-  if (!roleRow && userRow.role_id) {
-    roleRow = await queryOne<any>(
-      'SELECT id, name, display_name FROM roles WHERE id = ?',
-      [userRow.role_id]
-    );
-  }
-
-  if (!roleRow && userRow.role) {
-    roleRow = await queryOne<any>(
-      'SELECT id, name, display_name FROM roles WHERE name = ? AND (tenant_id = ? OR tenant_id IS NULL) LIMIT 1',
-      [userRow.role, tenantId]
-    );
-  }
-
-  let permissions: string[] = [];
-  let roleName = userRow.role;
-  let roleId: number | null = null;
-
-  if (roleRow) {
-    roleId = roleRow.id;
-    roleName = roleRow.name;
-
-    // Fetch all permissions granted to this role
-    const permRows = await query<any>(
-      `SELECT p.name
-       FROM permissions p
-       JOIN role_has_permissions rhp ON p.id = rhp.permission_id
-       WHERE rhp.role_id = ?`,
-      [roleRow.id]
-    );
-    permissions = permRows.map((p) => p.name);
-  } else {
-    // Legacy fallback mapping
-    // Note: super_admin / tenant_admin commented out: this platform is strictly an in-house organization system
-    if (/* userRow.role === 'super_admin' || userRow.role === 'tenant_admin' || */ userRow.role === 'System Admin') {
-      permissions = [
-        'view_all_chats',
-        'manage_contacts',
-        'delete_contacts',
-        'manage_team',
-        'manage_settings',
-        'send_templates',
-        'view_reports',
-        'manage_roles',
-      ];
-    } else if (userRow.role === 'manager' || userRow.role === 'Sales LM' || userRow.role === 'Purchase LM' || userRow.role === 'Operations Head') {
-      permissions = ['view_all_chats', 'manage_contacts', 'send_templates', 'view_reports'];
-    } else {
-      permissions = ['manage_contacts', 'send_templates'];
-    }
-  }
+  const { roleId, roleName, permissions } = await resolveUserRoleAndPermissions(userRow, tenantId);
 
   const user: AuthenticatedUser = {
     id: userRow.id,
@@ -225,6 +252,10 @@ export async function getAuthContext(request: Request | NextRequest): Promise<Au
     email: userRow.email,
     role: roleName,
     status: userRow.status,
+    can_send_campaigns:
+      roleName === 'System Admin'
+        ? true
+        : Number(userRow.can_send_campaigns ?? 1) !== 0 && userRow.can_send_campaigns !== false,
     phone: userRow.phone,
     avatar: userRow.avatar,
     permissions,
@@ -280,6 +311,78 @@ export function isSystemAdmin(user: AuthenticatedUser): boolean {
 
 export function canAssignChats(user: AuthenticatedUser): boolean {
   return isSystemAdmin(user) || hasPermission(user, 'assign_chats');
+}
+
+export function userCanSendCampaigns(
+  user: Pick<AuthenticatedUser, 'role' | 'can_send_campaigns' | 'permissions'>
+): boolean {
+  if (user.role === 'System Admin') {
+    return true;
+  }
+  if (user.can_send_campaigns === false) {
+    return false;
+  }
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  return perms.includes('manage_campaigns');
+}
+
+export function userCanManageGroups(
+  user: Pick<AuthenticatedUser, 'role' | 'can_send_campaigns' | 'permissions'>
+): boolean {
+  if (user.role === 'System Admin') {
+    return true;
+  }
+  if (!userCanSendCampaigns(user)) {
+    return false;
+  }
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  return perms.includes('manage_groups');
+}
+
+export function userCanManageCampaignAccess(user: AuthenticatedUser): boolean {
+  return isSystemAdmin(user);
+}
+
+export async function requireCampaignAccess(
+  request: Request | NextRequest
+): Promise<AuthContext | NextResponse> {
+  const authOrResponse = await requireAuth(request);
+  if (authOrResponse instanceof NextResponse) {
+    return authOrResponse;
+  }
+
+  if (!userCanSendCampaigns(authOrResponse.user)) {
+    return NextResponse.json(
+      {
+        message: 'Forbidden: Campaign & Contact Groups access has been disabled for your account or role by Admin.',
+        code: 'CAMPAIGN_ACCESS_DISABLED',
+      },
+      { status: 403 }
+    );
+  }
+
+  return authOrResponse;
+}
+
+export async function requireGroupAccess(
+  request: Request | NextRequest
+): Promise<AuthContext | NextResponse> {
+  const authOrResponse = await requireAuth(request);
+  if (authOrResponse instanceof NextResponse) {
+    return authOrResponse;
+  }
+
+  if (!userCanManageGroups(authOrResponse.user)) {
+    return NextResponse.json(
+      {
+        message: 'Forbidden: Contact Groups access has been disabled for your account or role by Admin.',
+        code: 'CAMPAIGN_ACCESS_DISABLED',
+      },
+      { status: 403 }
+    );
+  }
+
+  return authOrResponse;
 }
 
 export async function requirePermission(
