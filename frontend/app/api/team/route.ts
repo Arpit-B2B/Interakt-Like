@@ -24,17 +24,29 @@ export async function GET(request: Request) {
     const scopedUser = isDepartmentScopedUser(user);
     const deptTeamId = scopedUser ? await resolveUserDepartmentId(user) : null;
 
+    // The response exposes one primary role per user. Prefer a valid direct
+    // role; for legacy users without one, choose a valid pivot role deterministically.
+    // Keep all pivot permissions in the separate permission query below.
     const users = await query<any>(
-      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status, COALESCE(u.can_send_campaigns, 1) as can_send_campaigns, u.phone, u.avatar, u.created_at,
+      `SELECT u.id, u.tenant_id, u.team_id, u.role_id, u.name, u.email, u.role, u.status,
+              COALESCE(u.can_send_campaigns, 1) as can_send_campaigns,
+              u.phone, u.avatar, u.created_at,
               tm.id as tm_id, tm.name as tm_name, tm.leader_id as tm_leader_id,
               r.id as r_role_id, r.name as r_role_name, r.display_name as r_role_display
        FROM users u
-       LEFT JOIN teams tm ON u.team_id = tm.id
-       LEFT JOIN user_roles ur ON u.id = ur.user_id
-       LEFT JOIN roles r ON (ur.role_id = r.id OR u.role_id = r.id)
+       LEFT JOIN teams tm ON u.team_id = tm.id AND tm.tenant_id = u.tenant_id
+       LEFT JOIN roles primary_role ON primary_role.id = u.role_id
+         AND (primary_role.tenant_id = u.tenant_id OR primary_role.tenant_id IS NULL)
+       LEFT JOIN roles r ON r.id = COALESCE(
+         primary_role.id,
+         (SELECT MIN(ur.role_id)
+          FROM user_roles ur
+          JOIN roles assigned_role ON assigned_role.id = ur.role_id
+          WHERE ur.user_id = u.id
+            AND (assigned_role.tenant_id = u.tenant_id OR assigned_role.tenant_id IS NULL))
+       )
        WHERE u.tenant_id = ?
-         ${scopedUser ? (deptTeamId ? 'AND u.team_id = ?' : 'AND u.id = ?') : ''}
-       GROUP BY u.id`,
+         ${scopedUser ? (deptTeamId ? 'AND u.team_id = ?' : 'AND u.id = ?') : ''}`,
       scopedUser ? [user.tenant_id, deptTeamId || user.id] : [user.tenant_id]
     );
 
@@ -92,13 +104,15 @@ export async function GET(request: Request) {
 
     // Fetch all roles with their permissions for this tenant
     const roles = await query<any>(
-      `SELECT r.*, COUNT(DISTINCT ur.user_id) as user_count
+      `SELECT r.*,
+              (SELECT COUNT(DISTINCT ur.user_id)
+               FROM user_roles ur
+               JOIN users member ON member.id = ur.user_id
+               WHERE ur.role_id = r.id AND member.tenant_id = ?) as user_count
        FROM roles r
-       LEFT JOIN user_roles ur ON r.id = ur.role_id
        WHERE r.tenant_id = ? OR r.tenant_id IS NULL
-       GROUP BY r.id
        ORDER BY r.is_system DESC, r.id ASC`,
-      [user.tenant_id]
+      [user.tenant_id, user.tenant_id]
     );
 
     const roleIds = roles.map((r) => r.id);
@@ -160,11 +174,11 @@ export async function GET(request: Request) {
       leader_id: t.leader_id,
       leader: t.leader_id
         ? {
-            id: t.leader_id,
-            name: t.leader_name,
-            email: t.leader_email,
-            avatar: t.leader_avatar,
-          }
+          id: t.leader_id,
+          name: t.leader_name,
+          email: t.leader_email,
+          avatar: t.leader_avatar,
+        }
         : null,
       members: membersByTeam[t.id] || [],
       members_count: (membersByTeam[t.id] || []).length,
@@ -183,12 +197,12 @@ export async function GET(request: Request) {
       available_permissions: scopedUser
         ? []
         : dbPerms.map((p) => ({
-            key: p.name,
-            name: p.name,
-            display_name: p.display_name,
-            category: p.category,
-            description: p.description,
-          })),
+          key: p.name,
+          name: p.name,
+          display_name: p.display_name,
+          category: p.category,
+          description: p.description,
+        })),
     });
   } catch (error: any) {
     console.error('Team index error:', error);
@@ -348,8 +362,8 @@ export async function POST(request: Request) {
         finalRoleName === 'System Admin'
           ? 1
           : can_send_campaigns === false
-          ? 0
-          : 1;
+            ? 0
+            : 1;
 
       // Create the user
       const [uRes]: any = await conn.execute(
