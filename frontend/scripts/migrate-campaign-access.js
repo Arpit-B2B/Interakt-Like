@@ -9,6 +9,7 @@ async function migrate() {
   const conn = await createDbConnection();
 
   try {
+    //sdfsdf
     console.log('Checking users.can_send_campaigns column...');
     const [cols] = await conn.query("SHOW COLUMNS FROM users LIKE 'can_send_campaigns'");
     if (cols.length === 0) {
