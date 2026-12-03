@@ -1,5 +1,7 @@
 'use client';
 
+import PwaSettingsCard from '@/components/pwa/PwaSettingsCard';
+
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
@@ -77,7 +79,8 @@ export default function ProfileSettings() {
   };
 
   return (
-    <form onSubmit={handleSave} className="max-w-3xl space-y-6">
+    <div className="max-w-3xl space-y-6">
+      <form onSubmit={handleSave} className="space-y-6">
       {message && (
         <div
           className={`p-4 rounded-xl text-xs font-semibold flex items-center gap-2 ${
@@ -253,5 +256,7 @@ export default function ProfileSettings() {
         </button>
       </div>
     </form>
+    <PwaSettingsCard />
+    </div>
   );
 }

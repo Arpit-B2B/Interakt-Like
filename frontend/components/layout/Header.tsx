@@ -2,23 +2,40 @@
 
 import React from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { Bell, Smartphone } from 'lucide-react';
+import { Menu, Smartphone } from 'lucide-react';
+import GlobalSearch from './GlobalSearch';
+import HeaderNotificationsButton from '@/components/pwa/HeaderNotificationsButton';
 
 interface HeaderProps {
   title?: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  onOpenMobileMenu?: () => void;
 }
 
-export default function Header({ title, subtitle, actions }: HeaderProps) {
+export default function Header({ title, subtitle, actions, onOpenMobileMenu }: HeaderProps) {
   const { tenant } = useAuth();
 
   return (
-    <header className="h-14 bg-white border-b border-slate-200/90 px-5 md:px-6 flex items-center justify-between sticky top-0 z-20">
-      <div className="min-w-0">
-        {title && <h1 className="text-base md:text-lg font-bold text-slate-900 tracking-tight leading-tight truncate">{title}</h1>}
-        {subtitle && <p className="text-[11px] text-slate-500 leading-tight truncate">{subtitle}</p>}
+    <header className="min-h-[3.5rem] pt-[env(safe-area-inset-top)] bg-white border-b border-slate-200/90 px-3 sm:px-5 md:px-6 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-20">
+      <div className="flex items-center gap-2 min-w-0 md:shrink">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label="Open navigation menu"
+            className="md:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition touch-manipulation shrink-0"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
+        <div className="hidden md:block min-w-0">
+          {title && <h1 className="text-base md:text-lg font-bold text-slate-900 tracking-tight leading-tight truncate">{title}</h1>}
+          {subtitle && <p className="text-[11px] text-slate-500 leading-tight truncate">{subtitle}</p>}
+        </div>
       </div>
+
+      <GlobalSearch />
 
       <div className="flex items-center gap-2.5 shrink-0">
         {/* Company Workspace Pill */}
@@ -46,10 +63,7 @@ export default function Header({ title, subtitle, actions }: HeaderProps) {
 
         {actions && <div className="flex items-center gap-2">{actions}</div>}
 
-        <button className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition relative">
-          <Bell className="w-4 h-4" />
-          <span className="absolute top-1 right-1 w-1.5 h-1.5 bg-rose-500 rounded-full"></span>
-        </button>
+        <HeaderNotificationsButton />
       </div>
     </header>
   );

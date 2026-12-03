@@ -1,27 +1,32 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { isScopedDepartmentUser, canUserSendCampaigns, canUserManageGroups } from '@/lib/department';
+import InstallAppButton from '@/components/pwa/InstallAppButton';
 import {
   LayoutDashboard,
   MessageSquare,
   Users,
   Megaphone,
   FileCode,
-  ShieldAlert,
   Settings,
   LogOut,
   Building2,
   UserCheck,
   ChevronDown,
   ChevronRight,
-  Layers,
+  X,
 } from 'lucide-react';
 
-export default function Sidebar() {
+interface SidebarProps {
+  isMobileOpen?: boolean;
+  onMobileClose?: () => void;
+}
+
+export default function Sidebar({ isMobileOpen = false, onMobileClose }: SidebarProps) {
   const pathname = usePathname();
   const { user, tenant, logout } = useAuth();
 
@@ -42,28 +47,58 @@ export default function Sidebar() {
   const canManageTeam =
     !isScoped && (user?.role === 'System Admin' || user?.permissions?.includes('manage_team'));
 
+  const prevPathnameRef = useRef(pathname);
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      onMobileClose?.();
+    }
+  }, [pathname, onMobileClose]);
+
   return (
-    <aside className="w-60 bg-slate-900 border-r border-slate-800 flex flex-col h-screen fixed left-0 top-0 z-30 select-none text-slate-300">
-      {/* Brand Header */}
-      <div className="h-14 flex items-center px-4 border-b border-slate-800 gap-2.5">
-        {tenant?.settings?.logo_url ? (
-          <img
-            src={tenant.settings.logo_url}
-            alt={tenant.name || 'Company Logo'}
-            className="h-8 w-8 rounded-xl object-cover border border-slate-700 shadow-md shrink-0"
-          />
-        ) : (
-          <div className="h-8 w-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white font-bold text-base shadow-lg shadow-emerald-500/20 shrink-0">
-            {tenant?.name?.charAt(0) || 'B'}
+    <>
+      {isMobileOpen && (
+        <div
+          role="presentation"
+          onClick={onMobileClose}
+          className="md:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-40 transition-opacity"
+        />
+      )}
+      <aside
+        className={`w-60 bg-slate-900 border-r border-slate-800 flex flex-col h-[100dvh] fixed left-0 top-0 z-50 md:z-30 select-none text-slate-300 transition-transform duration-200 ease-out pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] ${
+          isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
+        {/* Brand Header */}
+        <div className="h-14 flex items-center px-4 border-b border-slate-800 gap-2.5">
+          {tenant?.settings?.logo_url ? (
+            <img
+              src={tenant.settings.logo_url}
+              alt={tenant.name || 'Company Logo'}
+              className="h-8 w-8 rounded-xl object-cover border border-slate-700 shadow-md shrink-0"
+            />
+          ) : (
+            <div className="h-8 w-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white font-bold text-base shadow-lg shadow-emerald-500/20 shrink-0">
+              {tenant?.name?.charAt(0) || 'B'}
+            </div>
+          )}
+          <div className="flex flex-col truncate flex-1">
+            <span className="font-bold text-white text-sm tracking-tight leading-tight truncate">
+              {tenant?.name || 'B2B Exports LLC'}
+            </span>
+            <span className="text-[10px] text-emerald-400 font-medium">WhatsApp CRM</span>
           </div>
-        )}
-        <div className="flex flex-col truncate">
-          <span className="font-bold text-white text-sm tracking-tight leading-tight truncate">
-            {tenant?.name || 'B2B Exports LLC'}
-          </span>
-          <span className="text-[10px] text-emerald-400 font-medium">WhatsApp CRM</span>
+          {onMobileClose && (
+            <button
+              type="button"
+              onClick={onMobileClose}
+              aria-label="Close navigation menu"
+              className="md:hidden p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition touch-manipulation"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
-      </div>
 
       {/* Company Workspace Indicator */}
       {tenant && (
@@ -241,6 +276,7 @@ export default function Sidebar() {
 
       {/* Footer Profile & Logout */}
       <div className="p-3 border-t border-slate-800 bg-slate-900/50">
+        <InstallAppButton variant="sidebar" className="mb-2" />
         <div className="flex items-center justify-between p-2 rounded-xl hover:bg-slate-800/60 transition">
           <Link
             href="/settings"
@@ -277,5 +313,6 @@ export default function Sidebar() {
         </div>
       </div>
     </aside>
+    </>
   );
 }

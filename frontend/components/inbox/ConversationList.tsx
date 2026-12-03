@@ -201,7 +201,7 @@ export default function ConversationList({
   ];
 
   return (
-    <div className="w-[280px] sm:w-[300px] lg:w-[320px] bg-white border-r border-slate-200 flex flex-col h-full shrink-0 overflow-hidden">
+    <div className="w-full md:w-[300px] lg:w-[320px] bg-white border-r border-slate-200 flex flex-col h-full shrink-0 overflow-hidden">
       {/* 1. Top Mode Selector: Chats vs Contacts vs Starred */}
       <div className="px-2.5 pt-2.5 pb-2 border-b border-slate-100 space-y-2">
         <div className="grid grid-cols-3 p-0.5 bg-slate-100 rounded-lg gap-0.5 text-[11px] font-semibold">
@@ -483,23 +483,11 @@ export default function ConversationList({
                       : 'hover:bg-slate-50/90 border-l-[3px] border-transparent'
                   }`}
                 >
-                  {/* Contact Avatar with compact Lead Score dot */}
-                  <div className="relative shrink-0">
+                  {/* Contact Avatar */}
+                  <div className="shrink-0">
                     <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 text-white font-bold flex items-center justify-center text-sm">
                       {conv.contact.name.charAt(0)}
                     </div>
-                    <span
-                      title={`Lead Score: ${conv.contact.lead_score}`}
-                      className={`absolute -bottom-0.5 -right-0.5 text-[8px] font-bold px-1 leading-tight rounded-full border border-white text-white ${
-                        conv.contact.lead_category === 'hot'
-                          ? 'bg-rose-500'
-                          : conv.contact.lead_category === 'warm'
-                          ? 'bg-amber-500'
-                          : 'bg-slate-500'
-                      }`}
-                    >
-                      {conv.contact.lead_score}
-                    </span>
                   </div>
 
                   {/* Compact WhatsApp-style Details */}

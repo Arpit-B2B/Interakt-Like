@@ -1,12 +1,17 @@
 import { NextResponse } from 'next/server';
-import { queryOne, execute, parseJson } from '@/lib/server/db';
+import { queryOne, execute } from '@/lib/server/db';
 import {
   verifyPassword,
-  createSanctumToken,
   ensureUsersCampaignAccessColumn,
-  resolveUserRoleAndPermissions,
-  getUserDepartmentScope,
 } from '@/lib/server/auth';
+import {
+  LoginUserRow,
+  buildAuthenticatedLoginPayload,
+  formatSmtpDeliveryError,
+  isTwoFactorEmailEnabled,
+  isValidEmailFormat,
+  issueLoginOtpChallenge,
+} from '@/lib/server/twoFactor';
 
 export async function POST(request: Request) {
   try {
@@ -21,7 +26,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const user = await queryOne<any>(
+    const user = await queryOne<LoginUserRow>(
       `SELECT u.*, t.id as t_id, t.name as t_name, t.slug as t_slug, t.status as t_status, t.settings as t_settings,
               tm.id as team_id_val, tm.name as team_name_val, tm.leader_id as team_leader_id_val
        FROM users u
@@ -45,20 +50,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: 'Your account is deactivated.' }, { status: 403 });
     }
 
-    // In-house deployment: ensure user is bound to default in-house tenant
     let tenantId = user.tenant_id;
-    let tenantName = user.t_name;
-    let tenantSlug = user.t_slug;
-    let tenantSettings = parseJson(user.t_settings, {});
-
+    let tenantName = user.t_name ?? null;
     if (!tenantId) {
-      const defaultTenant = await queryOne<any>('SELECT * FROM tenants LIMIT 1');
+      const defaultTenant = await queryOne<{ id: number; name: string }>(
+        'SELECT id, name FROM tenants LIMIT 1'
+      );
       if (defaultTenant) {
         tenantId = defaultTenant.id;
         tenantName = defaultTenant.name;
-        tenantSlug = defaultTenant.slug;
-        tenantSettings = parseJson(defaultTenant.settings, {});
         await execute('UPDATE users SET tenant_id = ? WHERE id = ?', [tenantId, user.id]);
+        user.tenant_id = tenantId;
+        user.t_name = tenantName;
       }
     }
 
@@ -69,50 +72,50 @@ export async function POST(request: Request) {
       );
     }
 
-    const token = await createSanctumToken(user.id);
-    const { roleName, permissions } = await resolveUserRoleAndPermissions(user, tenantId);
-    const team = user.team_id_val
-      ? {
-          id: user.team_id_val,
-          name: user.team_name_val,
-          leader_id: user.team_leader_id_val,
-        }
-      : null;
-    const departmentScope = getUserDepartmentScope({ role: roleName, team });
+    if (isTwoFactorEmailEnabled()) {
+      if (!isValidEmailFormat(user.email || '')) {
+        return NextResponse.json(
+          {
+            message:
+              'Your account email address is incomplete or invalid for receiving 2FA verification codes. Ask an administrator to update your account email.',
+          },
+          { status: 422 }
+        );
+      }
 
-    return NextResponse.json({
-      message: 'Logged in successfully',
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: roleName,
-        status: user.status,
-        can_send_campaigns:
-          roleName === 'System Admin'
-            ? true
-            : Number(user.can_send_campaigns ?? 1) !== 0 && user.can_send_campaigns !== false,
-        avatar: user.avatar,
-        phone: user.phone,
-        permissions,
-        tenant_id: tenantId,
-        tenant_name: tenantName,
-        team_id: user.team_id,
-        team,
-        department_scope: departmentScope,
-      },
-      tenant: tenantId
-        ? {
-            id: tenantId,
-            name: tenantName,
-            slug: tenantSlug,
-            settings: tenantSettings,
-          }
-        : null,
-    });
-  } catch (error: any) {
+      const forwardedFor = request.headers.get('x-forwarded-for') || '';
+      const ipAddress = forwardedFor.split(',')[0]?.trim() || null;
+
+      try {
+        const challenge = await issueLoginOtpChallenge({
+          userId: user.id,
+          tenantId: tenantId ?? null,
+          email: user.email,
+          userName: user.name,
+          workspaceName: tenantName || 'B Chat',
+          ipAddress,
+          userAgent: request.headers.get('user-agent'),
+        });
+
+        return NextResponse.json({
+          requires_2fa: true,
+          message: `We sent a 6-digit verification code to ${challenge.maskedEmail}.`,
+          challenge_token: challenge.challengeToken,
+          masked_email: challenge.maskedEmail,
+          expires_in_seconds: challenge.expiresInSeconds,
+        });
+      } catch (mailErr: unknown) {
+        console.error('2FA OTP email delivery error:', mailErr);
+        const formatted = formatSmtpDeliveryError(mailErr);
+        return NextResponse.json({ message: formatted.message }, { status: formatted.status });
+      }
+    }
+
+    const payload = await buildAuthenticatedLoginPayload(user);
+    return NextResponse.json(payload);
+  } catch (error: unknown) {
     console.error('Login error:', error);
-    return NextResponse.json({ message: error.message || 'Internal server error' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Internal server error';
+    return NextResponse.json({ message }, { status: 500 });
   }
 }

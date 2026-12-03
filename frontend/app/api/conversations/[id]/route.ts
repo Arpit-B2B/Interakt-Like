@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, userCanAccessConversation } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
-import { getWindowDetails } from '@/lib/server/whatsapp';
+import { getConversationWindowDetails } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,7 +83,7 @@ export async function GET(
       [conversation.id]
     );
 
-    const window = getWindowDetails(conversation.window_expires_at);
+    const { details: window } = await getConversationWindowDetails(conversation.id);
 
     return NextResponse.json({
       conversation: {

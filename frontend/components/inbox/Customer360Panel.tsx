@@ -34,7 +34,7 @@ export default function Customer360Panel({
   const contact = customerData || conversation.contact;
 
   return (
-    <div className="w-72 lg:w-80 bg-white border-l border-slate-200 flex flex-col h-full shrink-0 overflow-hidden text-xs">
+    <div className="w-full lg:w-80 bg-white border-l border-slate-200 flex flex-col h-full shrink-0 overflow-hidden text-xs">
       {/* 1. Compact Header Bar */}
       <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/50 shrink-0">
         <div className="flex items-center gap-1.5 font-bold text-slate-800 text-xs">

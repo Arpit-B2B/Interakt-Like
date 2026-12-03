@@ -6,6 +6,8 @@ const MIGRATION_SCRIPTS = [
   'migrate-groups-campaigns.js',
   'migrate-departments-scoping.js',
   'migrate-campaign-access.js',
+  'migrate-pwa-push.js',
+  'migrate-2fa-otp.js',
 ];
 
 function main() {

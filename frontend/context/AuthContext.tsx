@@ -5,12 +5,26 @@ import { api } from '@/lib/apiClient';
 import { Tenant, User } from '@/lib/types';
 import { usePathname, useRouter } from 'next/navigation';
 
+export interface LoginStepResult {
+  requires2fa: boolean;
+  challengeToken?: string;
+  maskedEmail?: string;
+  expiresInSeconds?: number;
+  message?: string;
+}
+
 interface AuthContextType {
   user: User | null;
   tenant: Tenant | null;
   token: string | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginStepResult>;
+  verifyOtp: (challengeToken: string, otp: string) => Promise<void>;
+  resendOtp: (challengeToken: string) => Promise<{
+    message: string;
+    maskedEmail?: string;
+    expiresInSeconds?: number;
+  }>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -86,17 +100,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pathname]);
 
-  const login = async (email: string, password: string) => {
+  const completeSession = async (data: { token: string; user: User; tenant?: Tenant | null }) => {
+    setToken(data.token);
+    setUser(data.user);
+    if (data.tenant !== undefined) {
+      setTenant(data.tenant);
+    }
+    localStorage.setItem('auth_token', data.token);
+    localStorage.setItem('auth_user', JSON.stringify(data.user));
+    if (data.tenant) {
+      localStorage.setItem('auth_tenant', JSON.stringify(data.tenant));
+    }
+
+    await refreshProfile();
+    router.push('/dashboard');
+  };
+
+  const login = async (email: string, password: string): Promise<LoginStepResult> => {
     setIsLoading(true);
     try {
       const data = await api.post('/auth/login', { email, password });
-      setToken(data.token);
-      setUser(data.user);
-      localStorage.setItem('auth_token', data.token);
-      localStorage.setItem('auth_user', JSON.stringify(data.user));
+      if (data?.requires_2fa && data?.challenge_token) {
+        return {
+          requires2fa: true,
+          challengeToken: data.challenge_token,
+          maskedEmail: data.masked_email,
+          expiresInSeconds: data.expires_in_seconds,
+          message: data.message,
+        };
+      }
 
-      await refreshProfile();
-      router.push('/dashboard');
+      await completeSession(data);
+      return { requires2fa: false };
     } catch (err) {
       throw err;
     } finally {
@@ -104,10 +139,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const verifyOtp = async (challengeToken: string, otp: string) => {
+    setIsLoading(true);
+    try {
+      const data = await api.post('/auth/verify-otp', {
+        challenge_token: challengeToken,
+        otp,
+      });
+      await completeSession(data);
+    } catch (err) {
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const resendOtp = async (challengeToken: string) => {
+    const data = await api.post('/auth/resend-otp', {
+      challenge_token: challengeToken,
+    });
+    return {
+      message: data.message,
+      maskedEmail: data.masked_email,
+      expiresInSeconds: data.expires_in_seconds,
+    };
+  };
+
   const logout = async () => {
     try {
+      if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration('/');
+        const sub = reg?.pushManager
+          ? await reg.pushManager.getSubscription().catch(() => null)
+          : null;
+        if (sub) {
+          await api.delete('/push/subscribe', { endpoint: sub.endpoint }).catch(() => {});
+          await sub.unsubscribe().catch(() => {});
+        }
+      }
       await api.post('/auth/logout');
-    } catch (err) {
+    } catch {
       // Continue client cleanup even if request fails
     } finally {
       setUser(null);
@@ -116,12 +187,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem('auth_token');
       localStorage.removeItem('auth_user');
       localStorage.removeItem('auth_tenant');
+      try {
+        sessionStorage.clear();
+      } catch {
+        // Ignore restricted sessionStorage contexts
+      }
+      if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistration('/')
+          .then((reg) => {
+            const worker = navigator.serviceWorker.controller || reg?.active;
+            worker?.postMessage({ type: 'CLEAR_USER_DATA' });
+          })
+          .catch(() => {});
+      }
       router.push('/login');
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, tenant, token, isLoading, login, logout, refreshProfile }}>
+    <AuthContext.Provider value={{ user, tenant, token, isLoading, login, verifyOtp, resendOtp, logout, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );

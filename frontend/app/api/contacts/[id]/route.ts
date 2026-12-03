@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import {
   requireAuth,
   hasPermission,
+  isSystemAdmin,
   isDepartmentScopedUser,
   userCanAccessContact,
 } from '@/lib/server/auth';
-import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
+import { query, queryOne, execute, withTransaction, toIsoString } from '@/lib/server/db';
 import { normalizePhone, findExistingContactByPhone } from '@/lib/server/contacts';
 
 export const dynamic = 'force-dynamic';
@@ -252,9 +253,9 @@ export async function DELETE(
     }
 
     const { user } = authOrResponse;
-    if (!hasPermission(user, 'delete_contacts')) {
+    if (!isSystemAdmin(user)) {
       return NextResponse.json(
-        { message: 'Unauthorized: Permission "delete_contacts" required to delete contact records.' },
+        { message: 'Forbidden: Only System Admin can delete contact records.' },
         { status: 403 }
       );
     }
@@ -270,15 +271,17 @@ export async function DELETE(
       return NextResponse.json({ message: 'Contact not found.' }, { status: 404 });
     }
 
-    if (!(await userCanAccessContact(user, contact.id))) {
-      return NextResponse.json(
-        { message: 'Forbidden: You can only delete contacts you created or were allotted.' },
-        { status: 403 }
+    await withTransaction(async (conn) => {
+      await conn.execute(
+        'DELETE FROM contact_group_members WHERE contact_id = ? AND tenant_id = ?',
+        [contact.id, user.tenant_id]
       );
-    }
-
-    await execute('DELETE FROM contact_tags WHERE contact_id = ?', [contact.id]);
-    await execute('DELETE FROM contacts WHERE id = ?', [contact.id]);
+      await conn.execute('DELETE FROM contact_tags WHERE contact_id = ?', [contact.id]);
+      await conn.execute('DELETE FROM contacts WHERE id = ? AND tenant_id = ?', [
+        contact.id,
+        user.tenant_id,
+      ]);
+    });
 
     return NextResponse.json({ message: 'Contact deleted successfully' });
   } catch (error: any) {

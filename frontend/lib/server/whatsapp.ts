@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { query, queryOne, execute, toIsoString, parseJson } from './db';
 import { decryptSecret, verifyHmacSha256Signature } from './crypto';
+import { notifyInboundWhatsAppPush } from './push';
 
 export interface WhatsAppWindowDetails {
   is_active: boolean;
@@ -60,6 +61,61 @@ export function getWindowDetails(windowExpiresAt: string | null | undefined): Wh
     can_send_freeform: true,
     expires_at: new Date(expiresTime).toISOString(),
   };
+}
+
+export function deriveInboundWindowExpiry(lastInboundAt: string | Date | null | undefined): string | null {
+  if (!lastInboundAt) return null;
+  const iso = toIsoString(lastInboundAt);
+  if (!iso) return null;
+  const ts = new Date(iso).getTime();
+  if (isNaN(ts)) return null;
+  return new Date(ts + 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+export async function getConversationWindowDetails(
+  conversationId: number
+): Promise<{ expiresAt: string | null; details: WhatsAppWindowDetails }> {
+  const row = await queryOne<{ last_inbound_at: string | null }>(
+    `SELECT MAX(created_at) AS last_inbound_at
+     FROM messages
+     WHERE conversation_id = ?
+       AND direction = 'inbound'
+       AND COALESCE(is_internal_note, 0) = 0`,
+    [conversationId]
+  );
+  const expiresAt = deriveInboundWindowExpiry(row?.last_inbound_at);
+  return {
+    expiresAt,
+    details: getWindowDetails(expiresAt),
+  };
+}
+
+export async function getWindowDetailsForConversations(
+  conversationIds: number[]
+): Promise<Record<number, WhatsAppWindowDetails>> {
+  const map: Record<number, WhatsAppWindowDetails> = {};
+  if (conversationIds.length === 0) return map;
+
+  const placeholders = conversationIds.map(() => '?').join(',');
+  const rows = await query<{ conversation_id: number; last_inbound_at: string | null }>(
+    `SELECT conversation_id, MAX(created_at) AS last_inbound_at
+     FROM messages
+     WHERE conversation_id IN (${placeholders})
+       AND direction = 'inbound'
+       AND COALESCE(is_internal_note, 0) = 0
+     GROUP BY conversation_id`,
+    conversationIds
+  );
+
+  const byConvId: Record<number, string | null> = {};
+  for (const r of rows) {
+    byConvId[Number(r.conversation_id)] = deriveInboundWindowExpiry(r.last_inbound_at);
+  }
+
+  for (const id of conversationIds) {
+    map[id] = getWindowDetails(byConvId[id] || null);
+  }
+  return map;
 }
 
 export function verifyMetaWebhookSignature(
@@ -673,8 +729,9 @@ export async function processWebhookEvent(payload: any): Promise<void> {
 async function handleIncomingMessages(value: any, tenantId: number): Promise<void> {
   const contactsData = value.contacts || [];
   const profileName = contactsData[0]?.profile?.name || 'WhatsApp User';
-  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  const windowExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString().slice(0, 19).replace('T', ' ');
+  const windowExpiry = new Date(nowMs + 24 * 60 * 60 * 1000)
     .toISOString()
     .slice(0, 19)
     .replace('T', ' ');
@@ -761,7 +818,7 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
     // Contact upsert with canonical phone formatting
     const formattedFrom = fromNumber.startsWith('+') ? fromNumber : `+${fromNumber}`;
     let contact = await queryOne<any>(
-      'SELECT id FROM contacts WHERE tenant_id = ? AND (phone = ? OR phone = ?) LIMIT 1',
+      'SELECT id, name FROM contacts WHERE tenant_id = ? AND (phone = ? OR phone = ?) LIMIT 1',
       [tenantId, formattedFrom, fromNumber]
     );
 
@@ -772,11 +829,11 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
            VALUES (?, ?, ?, 'lead', 20, 'warm', 'WhatsApp Inbound', ?, ?, ?)`,
           [tenantId, profileName, formattedFrom, now, now, now]
         );
-        contact = { id: contactRes.insertId };
+        contact = { id: contactRes.insertId, name: profileName };
       } catch (insertErr: any) {
         // In case of concurrent inbound message race condition
         contact = await queryOne<any>(
-          'SELECT id FROM contacts WHERE tenant_id = ? AND (phone = ? OR phone = ?) LIMIT 1',
+          'SELECT id, name FROM contacts WHERE tenant_id = ? AND (phone = ? OR phone = ?) LIMIT 1',
           [tenantId, formattedFrom, fromNumber]
         );
       }
@@ -786,7 +843,7 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
 
     // Conversation upsert
     let conversation = await queryOne<any>(
-      'SELECT id, unread_count FROM conversations WHERE tenant_id = ? AND contact_id = ? LIMIT 1',
+      'SELECT id, unread_count, assigned_user_id FROM conversations WHERE tenant_id = ? AND contact_id = ? LIMIT 1',
       [tenantId, contact.id]
     );
 
@@ -796,7 +853,7 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
          VALUES (?, ?, 'open', ?, ?, 1, ?, ?)`,
         [tenantId, contact.id, now, windowExpiry, now, now]
       );
-      conversation = { id: convRes.insertId, unread_count: 1 };
+      conversation = { id: convRes.insertId, unread_count: 1, assigned_user_id: null };
     } else {
       await execute(
         `UPDATE conversations 
@@ -890,6 +947,17 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
         now,
       ]
     );
+
+    // Fire Web Push alerts for authorized tenant users (non-blocking)
+    notifyInboundWhatsAppPush({
+      tenantId,
+      conversationId: Number(conversation.id),
+      assignedUserId: conversation.assigned_user_id ? Number(conversation.assigned_user_id) : null,
+      contactName: contact?.name || profileName || 'Customer',
+      messagePreview: textBody || 'New message received',
+    }).catch((pushErr) => {
+      console.warn('Web Push dispatch warning:', pushErr);
+    });
   }
 }
 

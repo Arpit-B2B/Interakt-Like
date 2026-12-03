@@ -73,3 +73,11 @@ export function canUserManageCampaignAccess(user: User | null | undefined): bool
   if (!user) return false;
   return user.role === 'System Admin';
 }
+
+/**
+ * Only System Admin is allowed to delete contact records.
+ */
+export function canUserDeleteContacts(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return user.role === 'System Admin';
+}

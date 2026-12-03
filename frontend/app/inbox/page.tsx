@@ -149,18 +149,18 @@ export default function InboxPage() {
     fetchConversations();
   };
 
-  const handleSelectStarredMessage = async (starred: StarredMessage) => {
-    const existing = conversations.find((c) => c.id === starred.conversation_id);
+  const openConversationById = async (conversationId: number, focusMessageId?: number | null) => {
+    const existing = conversations.find((c) => c.id === conversationId);
     if (existing) {
       await handleSelectConversation(existing);
-      setScrollToMessageId(starred.id);
+      if (focusMessageId) setScrollToMessageId(focusMessageId);
       return;
     }
 
     try {
       const [showRes, msgRes] = await Promise.all([
-        api.get(`/conversations/${starred.conversation_id}`),
-        api.get(`/conversations/${starred.conversation_id}/messages`),
+        api.get(`/conversations/${conversationId}`),
+        api.get(`/conversations/${conversationId}/messages`),
       ]);
       const convMeta = showRes.conversation;
       const c360 = showRes.customer_360;
@@ -186,25 +186,66 @@ export default function InboxPage() {
         });
         setCustomerData(c360);
         setMessages(msgRes || []);
-        setScrollToMessageId(starred.id);
+        if (focusMessageId) setScrollToMessageId(focusMessageId);
       }
     } catch (err) {
-      console.error('Failed to open starred message conversation:', err);
+      console.error('Failed to open conversation:', err);
     }
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const convIdParam = Number(params.get('conversation_id'));
+    if (convIdParam > 0) {
+      openConversationById(convIdParam);
+      window.history.replaceState({}, '', '/inbox');
+    }
+
+    const handleGlobalOpen = (e: Event) => {
+      const cid = Number((e as CustomEvent)?.detail?.conversationId);
+      if (cid > 0) {
+        openConversationById(cid);
+      }
+    };
+    window.addEventListener('inbox-open-conversation', handleGlobalOpen);
+    return () => window.removeEventListener('inbox-open-conversation', handleGlobalOpen);
+  }, []);
+
+  const handleSelectStarredMessage = async (starred: StarredMessage) => {
+    await openConversationById(starred.conversation_id, starred.id);
+  };
+
+  const [mobileActiveView, setMobileActiveView] = useState<'list' | 'chat'>('list');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('conversation_id')) {
+      setMobileActiveView('chat');
+    }
+    const handleOpenConv = () => setMobileActiveView('chat');
+    window.addEventListener('inbox-open-conversation', handleOpenConv);
+    return () => window.removeEventListener('inbox-open-conversation', handleOpenConv);
+  }, []);
 
   return (
     <AppLayout
       title="WhatsApp Inbox"
       subtitle="Real-time customer chats & 24-hour WhatsApp service window"
       compact
+      hideMobileBottomNav={mobileActiveView === 'chat'}
     >
-      <div className="h-[calc(100vh-5.25rem)] bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden flex">
+      <div className="h-[calc(100dvh-4.25rem)] md:h-[calc(100dvh-5.25rem)] bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden flex relative">
+        <div className={`${mobileActiveView === 'chat' ? 'hidden md:flex' : 'flex w-full md:w-auto'} h-full shrink-0`}>
         {/* Left Pane: Conversation List */}
         <ConversationList
           conversations={conversations}
           selectedId={selectedConv?.id || null}
-          onSelect={handleSelectConversation}
+          onSelect={(conv) => {
+          handleSelectConversation(conv);
+          setMobileActiveView('chat');
+        }}
           onSelectStarredMessage={handleSelectStarredMessage}
           filter={filter}
           setFilter={setFilter}
@@ -218,6 +259,8 @@ export default function InboxPage() {
           refreshTick={starredRefreshTick}
         />
 
+        </div>
+        <div className={`${mobileActiveView === 'list' ? 'hidden md:flex' : 'flex'} flex-1 min-w-0 h-full`}>
         {/* Center Pane: Chat Stream & WhatsApp 24h Window intelligence */}
         <ChatWindow
           conversation={selectedConv}
@@ -227,6 +270,10 @@ export default function InboxPage() {
           onStatusChange={handleStatusChange}
           showCustomerPanel={showCustomerPanel}
           onToggleCustomerPanel={() => setShowCustomerPanel(!showCustomerPanel)}
+          onMobileBack={() => {
+            setMobileActiveView('list');
+            setShowCustomerPanel(false);
+          }}
           scrollToMessageId={scrollToMessageId}
           onScrolledToMessage={() => setScrollToMessageId(null)}
           onRefreshConversation={() => {
@@ -235,18 +282,26 @@ export default function InboxPage() {
             setStarredRefreshTick((t) => t + 1);
           }}
         />
+        </div>
 
-        {/* Right Pane: Customer 360 Panel (Compact & Toggleable) */}
+        {/* Right Pane: Customer 360 Panel (Compact & Toggleable; full drawer on mobile/tablet) */}
         {showCustomerPanel && (
-          <Customer360Panel
-            conversation={selectedConv}
-            customerData={customerData}
-            onClose={() => setShowCustomerPanel(false)}
-            onOptStatusUpdated={() => {
-              if (selectedConv) handleSelectConversation(selectedConv);
-              fetchConversations();
-            }}
-          />
+          <div
+            className="fixed inset-0 z-40 lg:static lg:z-auto flex justify-end bg-slate-950/50 lg:bg-transparent"
+            onClick={() => setShowCustomerPanel(false)}
+          >
+            <div className="w-full sm:w-80 lg:w-auto h-full bg-white shadow-2xl lg:shadow-none" onClick={(e) => e.stopPropagation()}>
+              <Customer360Panel
+                conversation={selectedConv}
+                customerData={customerData}
+                onClose={() => setShowCustomerPanel(false)}
+                onOptStatusUpdated={() => {
+                  if (selectedConv) handleSelectConversation(selectedConv);
+                  fetchConversations();
+                }}
+              />
+            </div>
+          </div>
         )}
       </div>
     </AppLayout>

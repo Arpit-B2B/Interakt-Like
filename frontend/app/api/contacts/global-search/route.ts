@@ -1,0 +1,131 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
+import { query } from '@/lib/server/db';
+import { maskPhoneLast4 } from '@/lib/server/contacts';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: NextRequest) {
+  try {
+    const authOrResponse = await requireAuth(request);
+    if (authOrResponse instanceof NextResponse) {
+      return authOrResponse;
+    }
+
+    const { user } = authOrResponse;
+    const rawQuery = (request.nextUrl.searchParams.get('q') || '').trim();
+    const cleanDigits = rawQuery.replace(/\D/g, '');
+    const isPhoneOnlyQuery = cleanDigits.length > 0 && /^[+\d\s\-().]+$/.test(rawQuery);
+
+    if (rawQuery.length < 6 || (isPhoneOnlyQuery && cleanDigits.length < 6)) {
+      return NextResponse.json({ results: [], query: rawQuery });
+    }
+
+    const likeTerm = `%${rawQuery}%`;
+
+    const whereParts: string[] = [
+      'c.name LIKE ?',
+      'c.company LIKE ?',
+      'c.phone LIKE ?',
+    ];
+    const searchParams: any[] = [likeTerm, likeTerm, likeTerm];
+
+    if (cleanDigits.length >= 6) {
+      whereParts.push(
+        "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', '') LIKE ?"
+      );
+      searchParams.push(`%${cleanDigits}%`);
+    }
+
+    const contacts = await query<any>(
+      `SELECT c.id, c.name, c.phone, c.company, c.status, c.owner_id, c.created_by,
+              uo.name AS owner_name, uo.role AS owner_role,
+              uc.name AS creator_name, uc.role AS creator_role
+       FROM contacts c
+       LEFT JOIN users uo ON c.owner_id = uo.id
+       LEFT JOIN users uc ON c.created_by = uc.id
+       WHERE c.tenant_id = ?
+         AND (${whereParts.join(' OR ')})
+       ORDER BY c.last_interaction_at DESC, c.id DESC
+       LIMIT 15`,
+      [user.tenant_id, ...searchParams]
+    );
+
+    if (contacts.length === 0) {
+      return NextResponse.json({ results: [], query: rawQuery });
+    }
+
+    const contactIds = contacts.map((c) => c.id);
+    const placeholders = contactIds.map(() => '?').join(',');
+
+    const convRows = await query<any>(
+      `SELECT cv.id, cv.contact_id, cv.assigned_user_id, cv.last_message_at, cv.created_at,
+              ua.name AS assigned_user_name, ua.role AS assigned_user_role
+       FROM conversations cv
+       LEFT JOIN users ua ON cv.assigned_user_id = ua.id
+       WHERE cv.tenant_id = ? AND cv.contact_id IN (${placeholders})
+       ORDER BY (cv.assigned_user_id IS NOT NULL) DESC, COALESCE(cv.last_message_at, cv.created_at) DESC, cv.id DESC`,
+      [user.tenant_id, ...contactIds]
+    );
+
+    const convsByContact: Record<number, any[]> = {};
+    const convIds: number[] = [];
+    for (const cv of convRows) {
+      convIds.push(cv.id);
+      if (!convsByContact[cv.contact_id]) {
+        convsByContact[cv.contact_id] = [];
+      }
+      convsByContact[cv.contact_id].push(cv);
+    }
+
+    const isScoped = isDepartmentScopedUser(user);
+    const sharedConvIdSet = new Set<number>();
+    if (isScoped && convIds.length > 0) {
+      const convPlaceholders = convIds.map(() => '?').join(',');
+      const sharedRows = await query<{ conversation_id: number }>(
+        `SELECT conversation_id FROM conversation_user WHERE user_id = ? AND conversation_id IN (${convPlaceholders})`,
+        [user.id, ...convIds]
+      );
+      for (const sr of sharedRows) {
+        sharedConvIdSet.add(Number(sr.conversation_id));
+      }
+    }
+
+    const results = contacts.map((c) => {
+      const contactConvs = convsByContact[c.id] || [];
+      const userConv = contactConvs.find(
+        (cv) => cv.assigned_user_id === user.id || sharedConvIdSet.has(Number(cv.id))
+      );
+      const conv = userConv || contactConvs[0] || null;
+      const assignedUserId = conv?.assigned_user_id ?? c.owner_id ?? c.created_by ?? null;
+      const assignedUserName =
+        conv?.assigned_user_name || c.owner_name || c.creator_name || null;
+      const assignedUserRole =
+        conv?.assigned_user_role || c.owner_role || c.creator_role || null;
+
+      const canAccess =
+        !isScoped ||
+        c.owner_id === user.id ||
+        c.created_by === user.id ||
+        Boolean(userConv);
+
+      return {
+        id: c.id,
+        name: c.name,
+        company: c.company || null,
+        status: c.status,
+        masked_phone: maskPhoneLast4(c.phone),
+        assigned_user_id: assignedUserId,
+        assigned_user_name: assignedUserName || 'Unassigned',
+        assigned_user_role: assignedUserRole,
+        conversation_id: conv?.id || null,
+        can_access: canAccess,
+      };
+    });
+
+    return NextResponse.json({ results, query: rawQuery });
+  } catch (error: any) {
+    console.error('Global contact search error:', error);
+    return NextResponse.json({ message: error.message || 'Server error' }, { status: 500 });
+  }
+}

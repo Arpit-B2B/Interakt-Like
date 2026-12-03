@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>Offline - B Chat WhatsApp CRM</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        background: radial-gradient(circle at top center, #064e3b 0%, #0f172a 55%, #020617 100%);
+        color: #f8fafc;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+      }
+      .card {
+        width: 100%;
+        max-width: 420px;
+        background: rgba(15, 23, 42, 0.92);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 24px;
+        padding: 28px 24px;
+        text-align: center;
+        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+      }
+      .logo {
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        margin: 0 auto 16px;
+        display: block;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #fbbf24;
+        background: rgba(245, 158, 11, 0.14);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        padding: 4px 12px;
+        border-radius: 9999px;
+        margin-bottom: 12px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      p {
+        margin: 0 0 18px;
+        font-size: 13px;
+        line-height: 1.55;
+        color: #94a3b8;
+      }
+      .notice {
+        text-align: left;
+        background: rgba(30, 41, 59, 0.7);
+        border: 1px solid rgba(148, 163, 184, 0.15);
+        border-radius: 14px;
+        padding: 12px 14px;
+        font-size: 12px;
+        color: #cbd5e1;
+        margin-bottom: 20px;
+      }
+      .notice strong {
+        display: block;
+        color: #34d399;
+        margin-bottom: 4px;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .btn {
+        width: 100%;
+        border: 0;
+        border-radius: 14px;
+        padding: 13px 18px;
+        font-size: 14px;
+        font-weight: 700;
+        color: #ffffff;
+        background: linear-gradient(135deg, #10b981, #059669);
+        cursor: pointer;
+        box-shadow: 0 10px 25px -5px rgba(16, 185, 129, 0.35);
+      }
+      .btn:active {
+        transform: scale(0.99);
+      }
+      .status {
+        margin-top: 12px;
+        font-size: 12px;
+        color: #94a3b8;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="/icons/icon-192x192.png" alt="B Chat Logo" />
+      <div class="badge">● No Internet Connection</div>
+      <h1>You are currently offline</h1>
+      <p>
+        B Chat cannot load fresh workspace data right now because your internet connection is unavailable.
+      </p>
+      <div class="notice">
+        <strong>Requires Active Internet</strong>
+        WhatsApp Inbox replies, delivery receipts, Campaigns, Templates, Contact sync, and Authentication require a live connection to avoid outdated or unsynced data.
+      </div>
+      <button class="btn" id="retryBtn" type="button">Reconnect Now</button>
+      <div class="status" id="statusText">Waiting for connection... Will reload automatically when online.</div>
+    </main>
+    <script>
+      const statusText = document.getElementById('statusText');
+      function tryReload() {
+        statusText.textContent = 'Checking connection...';
+        window.location.reload();
+      }
+      document.getElementById('retryBtn').addEventListener('click', tryReload);
+      window.addEventListener('online', function () {
+        statusText.textContent = 'Back online! Reconnecting...';
+        window.location.reload();
+      });
+    </script>
+  </body>
+</html>

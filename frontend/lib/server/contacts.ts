@@ -1,5 +1,18 @@
 import { queryOne, execute } from '@/lib/server/db';
 
+/**
+ * Masks a phone number from the start, revealing only the last 4 digits (e.g. ********1053).
+ */
+export function maskPhoneLast4(phone: string | null | undefined): string {
+  if (!phone) return '****';
+  const digits = String(phone).replace(/\D/g, '');
+  const source = digits.length >= 4 ? digits : String(phone).trim();
+  if (source.length <= 4) {
+    return '*'.repeat(Math.max(4, source.length));
+  }
+  return `${'*'.repeat(source.length - 4)}${source.slice(-4)}`;
+}
+
 export interface NormalizedPhoneResult {
   valid: boolean;
   formatted: string;

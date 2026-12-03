@@ -398,7 +398,7 @@ export default function ImportContactsModal({
               </div>
 
               {/* Tab Content Tables */}
-              <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl">
+              <div className="max-h-56 overflow-auto border border-slate-200 rounded-xl">
                 {activeTab === 'valid' && (
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-bold uppercase">

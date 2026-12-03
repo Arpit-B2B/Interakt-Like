@@ -8,12 +8,13 @@ import ImportContactsModal from '@/components/contacts/ImportContactsModal';
 import { api } from '@/lib/apiClient';
 import { Contact, User } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser, canUserManageGroups } from '@/lib/department';
+import { isScopedDepartmentUser, canUserManageGroups, canUserDeleteContacts } from '@/lib/department';
 
 export default function ContactsPage() {
   const { user } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
   const canUseCampaigns = canUserManageGroups(user);
+  const canDeleteContacts = canUserDeleteContacts(user);
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [assignableUsers, setAssignableUsers] = useState<User[]>([]);
@@ -63,6 +64,11 @@ export default function ContactsPage() {
     }
   };
 
+  const handleDeleteContact = async (contactId: number) => {
+    await api.delete(`/contacts/${contactId}`);
+    await fetchContacts();
+  };
+
   return (
     <AppLayout
       title="Customer CRM Directory"
@@ -82,8 +88,10 @@ export default function ContactsPage() {
         setOptInFilter={setOptInFilter}
         isScoped={isScoped}
         canUseCampaigns={canUseCampaigns}
+        canDeleteContacts={canDeleteContacts}
         assignableUsers={assignableUsers}
         onAllotContact={handleAllotContact}
+        onDeleteContact={canDeleteContacts ? handleDeleteContact : undefined}
       />
 
       <CreateContactModal

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, userCanAccessContact } from '@/lib/server/auth';
 import { queryOne, execute, toIsoString } from '@/lib/server/db';
-import { getWindowDetails } from '@/lib/server/whatsapp';
+import { getConversationWindowDetails } from '@/lib/server/whatsapp';
 
 export async function POST(request: Request) {
   try {
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
     // Reset unread count to 0
     await execute('UPDATE conversations SET unread_count = 0 WHERE id = ?', [conversation.id]);
 
-    const window = getWindowDetails(conversation.window_expires_at);
+    const { details: window } = await getConversationWindowDetails(conversation.id);
 
     // Fetch assigned user and team
     let assignedUser = null;

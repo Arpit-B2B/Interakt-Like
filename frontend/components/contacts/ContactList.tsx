@@ -18,6 +18,9 @@ import {
   ShieldOff,
   UserCheck,
   Info,
+  Trash2,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -31,8 +34,10 @@ interface Props {
   setOptInFilter?: (v: 'all' | 'opted_in' | 'opted_out' | 'pending') => void;
   isScoped?: boolean;
   canUseCampaigns?: boolean;
+  canDeleteContacts?: boolean;
   assignableUsers?: User[];
   onAllotContact?: (contactId: number, ownerId: number | null) => Promise<void>;
+  onDeleteContact?: (contactId: number) => Promise<void>;
 }
 
 export default function ContactList({
@@ -45,11 +50,30 @@ export default function ContactList({
   setOptInFilter,
   isScoped = false,
   canUseCampaigns = true,
+  canDeleteContacts = false,
   assignableUsers = [],
   onAllotContact,
+  onDeleteContact,
 }: Props) {
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [allottingId, setAllottingId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !onDeleteContact) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDeleteContact(deleteTarget.id);
+      setDeleteTarget(null);
+    } catch (err: any) {
+      setDeleteError(err?.message || 'Failed to delete contact.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   const handleAllotChange = async (contactId: number, val: string) => {
     if (!onAllotContact) return;
@@ -60,6 +84,32 @@ export default function ContactList({
       setAllottingId(null);
     }
   };
+
+  const renderActionButtons = (contact: Contact) => (
+    <div className="inline-flex items-center justify-end gap-1.5">
+      <a
+        href="/inbox"
+        className="inline-flex items-center gap-1 px-3 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 rounded-lg font-bold text-[11px] transition"
+      >
+        <MessageSquare className="w-3.5 h-3.5" />
+        <span>Chat</span>
+      </a>
+      {canDeleteContacts && onDeleteContact && (
+        <button
+          type="button"
+          onClick={() => {
+            setDeleteError(null);
+            setDeleteTarget(contact);
+          }}
+          title={`Delete ${contact.name}`}
+          className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200/80 hover:border-rose-600 rounded-lg font-bold text-[11px] transition"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>Delete</span>
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
@@ -276,13 +326,7 @@ export default function ContactList({
                     </div>
                   </td>
                   <td className="py-3 px-4 text-right">
-                    <a
-                      href="/inbox"
-                      className="inline-flex items-center gap-1 px-3 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 rounded-lg font-bold text-[11px] transition"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>Chat</span>
-                    </a>
+                    {renderActionButtons(contact)}
                   </td>
                 </tr>
               ))}
@@ -373,16 +417,73 @@ export default function ContactList({
                   <span>Score {contact.lead_score}</span>
                 </span>
 
-                <a
-                  href="/inbox"
-                  className="inline-flex items-center gap-1 px-3 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700 rounded-lg font-bold text-[11px] transition"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Chat</span>
-                </a>
+                {renderActionButtons(contact)}
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Admin-Only Delete Confirmation Modal */}
+      {canDeleteContacts && deleteTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Delete Contact</h3>
+                  <p className="text-[11px] text-slate-500">This action cannot be undone</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-600">
+              <p>
+                Are you sure you want to permanently delete{' '}
+                <strong className="text-slate-900">{deleteTarget.name}</strong>{' '}
+                <span className="font-mono text-slate-500">({deleteTarget.phone})</span>?
+              </p>
+              <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                All linked WhatsApp conversations, message history, tags, and group memberships for this contact will also be removed.
+              </p>
+              {deleteError && (
+                <div className="px-3 py-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-[11px] font-semibold">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeleting ? 'Deleting...' : 'Delete Contact'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

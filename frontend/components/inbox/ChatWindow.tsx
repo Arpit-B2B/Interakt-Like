@@ -31,6 +31,7 @@ import {
   Image as ImageIcon,
   Video,
   ShieldCheck,
+  ArrowLeft,
 } from 'lucide-react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
@@ -63,6 +64,7 @@ interface Props {
   onToggleCustomerPanel?: () => void;
   scrollToMessageId?: number | null;
   onScrolledToMessage?: () => void;
+  onMobileBack?: () => void;
 }
 
 export default function ChatWindow({
@@ -76,6 +78,7 @@ export default function ChatWindow({
   onToggleCustomerPanel,
   scrollToMessageId = null,
   onScrolledToMessage,
+  onMobileBack,
 }: Props) {
   const { tenant } = useAuth();
   const [activeTab, setActiveTab] = useState<'message' | 'note'>('message');
@@ -185,6 +188,17 @@ export default function ChatWindow({
     setShowScrollToBottom(false);
     setShowStarredOnly(false);
   }, [conversation?.id]);
+
+  useEffect(() => {
+    if (!conversation?.id || !conversation?.whatsapp_window?.can_send_freeform) {
+      setSelectedFile(null);
+      setUploadedMedia(null);
+      setMediaUploadError(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  }, [conversation?.id, conversation?.whatsapp_window?.can_send_freeform]);
 
   useEffect(() => {
     if (!scrollToMessageId || !conversation?.id || messages.length === 0) return;
@@ -332,6 +346,9 @@ export default function ChatWindow({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (activeTab === 'message' && !waWindow.can_send_freeform) {
+      return;
+    }
     if ((!inputText.trim() && !uploadedMedia && !selectedFile) || isSending || isUploadingMedia) {
       return;
     }
@@ -427,9 +444,19 @@ export default function ChatWindow({
   return (
     <div className="flex-1 whatsapp-wallpaper flex flex-col h-full min-w-0 overflow-hidden">
       {/* 1. Compact WhatsApp Header */}
-      <div className="min-h-[3.25rem] h-auto py-1.5 px-3.5 bg-[#f0f2f5] border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="min-h-[3.25rem] h-auto py-1.5 px-2.5 sm:px-3.5 bg-[#f0f2f5] border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
         {/* Contact info group */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-1 max-w-[60%] sm:max-w-none">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 sm:max-w-none">
+          {onMobileBack && (
+            <button
+              type="button"
+              onClick={onMobileBack}
+              aria-label="Back to chats"
+              className="md:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition touch-manipulation shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
           <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 text-white font-bold flex items-center justify-center text-sm shrink-0">
             {conversation.contact.name.charAt(0)}
           </div>
@@ -597,7 +624,7 @@ export default function ChatWindow({
       <div
         ref={messagesContainerRef}
         onScroll={handleMessagesScroll}
-        className="flex-1 overflow-y-auto px-4 sm:px-7 py-3 space-y-2 whatsapp-wallpaper"
+        className="flex-1 overflow-y-auto px-2.5 sm:px-7 py-3 space-y-2 whatsapp-wallpaper"
       >
         {showStarredOnly && sortedVisibleMessages.length === 0 ? (
           <div className="py-12 text-center text-xs text-[#667781] bg-white/80 rounded-xl max-w-sm mx-auto p-4 shadow-xs">
@@ -664,7 +691,7 @@ export default function ChatWindow({
                 } ${
                   activeDropdownMsgId === msg.id || activeReactionPickerMsgId === msg.id
                     ? 'opacity-100'
-                    : 'opacity-0 group-hover:opacity-100'
+                    : 'opacity-70 md:opacity-0 md:group-hover:opacity-100'
                 }`}
               >
                 {/* 1. Emoji Reaction Trigger */}
@@ -1346,10 +1373,10 @@ export default function ChatWindow({
                   ? 'Write internal team note (@Rahul please check)...'
                   : waWindow.can_send_freeform
                   ? 'Type a message or caption'
-                  : '24h window closed — use Send Template above'
+                  : 'Waiting for customer reply to open 24h window — use Send Template above'
               }
               disabled={!waWindow.can_send_freeform && activeTab === 'message'}
-              className="w-full max-h-24 bg-transparent border-0 text-[13px] text-[#111b21] focus:outline-none resize-none placeholder:text-[#667781] break-words [overflow-wrap:anywhere] leading-snug"
+              className="w-full max-h-24 bg-transparent border-0 text-[13px] text-[#111b21] focus:outline-none resize-none placeholder:text-[#667781] break-words [overflow-wrap:anywhere] leading-snug disabled:cursor-not-allowed disabled:opacity-60"
             />
           </div>
 
@@ -1361,12 +1388,18 @@ export default function ChatWindow({
               isUploadingMedia ||
               (!waWindow.can_send_freeform && activeTab === 'message')
             }
-            className={`w-9 h-9 rounded-full text-white flex items-center justify-center transition shadow-xs disabled:opacity-40 shrink-0 ${
+            className={`w-9 h-9 rounded-full text-white flex items-center justify-center transition shadow-xs disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
               activeTab === 'note'
                 ? 'bg-amber-600 hover:bg-amber-500'
                 : 'bg-[#00a884] hover:bg-[#008f72]'
             }`}
-            title={activeTab === 'note' ? 'Save internal note' : 'Send WhatsApp message'}
+            title={
+              activeTab === 'note'
+                ? 'Save internal note'
+                : waWindow.can_send_freeform
+                  ? 'Send WhatsApp message'
+                  : 'Send button enables only after customer sends a message/reply within 24h'
+            }
           >
             <Send className="w-4 h-4" />
           </button>

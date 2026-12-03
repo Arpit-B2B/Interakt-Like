@@ -7,7 +7,7 @@ import {
 } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString, parseJson } from '@/lib/server/db';
 import {
-  getWindowDetails,
+  getConversationWindowDetails,
   sendMetaWhatsAppMessage,
   resolvePublicMediaUrl,
   getRequestBaseUrl,
@@ -195,8 +195,21 @@ export async function POST(
       );
     }
 
-    // 24-Hour WhatsApp Service Window Check
-    const window = getWindowDetails(conversation.window_expires_at);
+    // 24-Hour WhatsApp Service Window Check (opens strictly on customer inbound messages)
+    const windowState = await getConversationWindowDetails(conversation.id);
+    const window = windowState.details;
+
+    if (messageType !== 'template' && !window.can_send_freeform) {
+      return NextResponse.json(
+        {
+          message:
+            'WhatsApp 24-Hour Service Window is closed. Wait for the customer to reply or send an approved WhatsApp Template.',
+          code: 'WINDOW_EXPIRED',
+          window,
+        },
+        { status: 422 }
+      );
+    }
 
     let attachmentData: {
       file_name: string;
@@ -488,14 +501,13 @@ export async function POST(
       );
     }
 
-    // Successfully sent message opens or extends the 24-hour window
-    const newWindowExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    // Outbound messages (templates or agent replies) must NOT open or extend the 24-hour customer service window.
     await execute(
       'UPDATE conversations SET last_message_at = ?, window_expires_at = ?, updated_at = ? WHERE id = ?',
-      [nowStr, newWindowExpiry, nowStr, conversation.id]
+      [nowStr, windowState.expiresAt, nowStr, conversation.id]
     );
 
-    const updatedWindowDetails = getWindowDetails(newWindowExpiry);
+    const updatedWindowDetails = windowState.details;
 
     return NextResponse.json(
       {
@@ -533,7 +545,8 @@ export async function POST(
         conversation: {
           ...conversation,
           last_message_at: toIsoString(nowStr),
-          window_expires_at: toIsoString(newWindowExpiry),
+          window_expires_at: toIsoString(windowState.expiresAt),
+          whatsapp_window: updatedWindowDetails,
           window_details: updatedWindowDetails,
         },
       },

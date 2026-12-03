@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth, hasPermission, isTeamLeader, isLineManager, isSystemAdmin, getSubordinateUserIds, canAssignChats } from '@/lib/server/auth';
 import { query, queryOne, toIsoString, parseJson } from '@/lib/server/db';
-import { getWindowDetails } from '@/lib/server/whatsapp';
+import { getWindowDetailsForConversations } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -244,8 +244,10 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const windowMap = await getWindowDetailsForConversations(convIds);
+
     const transformedData = rows.map((conv) => {
-      const windowDetails = getWindowDetails(conv.window_expires_at);
+      const windowDetails = windowMap[conv.id];
       const lastMsg = lastMessagesByConv[conv.id] || null;
 
       return {
