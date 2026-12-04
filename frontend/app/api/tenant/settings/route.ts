@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
+import { APP_TIMEZONE } from '@/lib/timezone';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
     const defaultSettings = {
       logo_url: null,
       currency: 'INR',
-      timezone: 'Asia/Kolkata',
+      timezone: APP_TIMEZONE,
       support_email: user.email,
       support_phone: null,
       business_hours: {
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
     };
 
     const currentSettings = parseJson<Record<string, any>>(tenant.settings, {});
-    const mergedSettings = { ...defaultSettings, ...currentSettings };
+    const mergedSettings = { ...defaultSettings, ...currentSettings, timezone: APP_TIMEZONE };
 
     return NextResponse.json({
       tenant: {
@@ -77,12 +78,14 @@ export async function PUT(request: Request) {
     const body = await request.json();
     const { name, industry, logo_url, currency, timezone, support_email, support_phone, business_hours, auto_assign, allow_phone_search } = body;
 
-    if (!name || !currency || !timezone) {
+    if (!name || !currency) {
       return NextResponse.json(
-        { errors: { name: ['Name, currency, and timezone are required.'] } },
+        { errors: { name: ['Name and currency are required.'] } },
         { status: 422 }
       );
     }
+
+    const fixedTimezone = APP_TIMEZONE;
 
     const tenant = await queryOne<any>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
     if (!tenant) {
@@ -94,7 +97,7 @@ export async function PUT(request: Request) {
       ...currentSettings,
       logo_url: logo_url ?? null,
       currency,
-      timezone,
+      timezone: fixedTimezone,
       support_email: support_email ?? null,
       support_phone: support_phone ?? null,
       business_hours: business_hours ?? currentSettings.business_hours,

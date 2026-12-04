@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { executeCampaignDispatch, resolveCampaignAudience } from '@/lib/server/campaigns';
+import { APP_TIMEZONE, parseDateTimeInTimeZone, toUtcSqlDatetime } from '@/lib/timezone';
 
 export const dynamic = 'force-dynamic';
 
@@ -172,14 +173,14 @@ export async function POST(request: NextRequest) {
 
     let formattedScheduledAt: string | null = null;
     if (!send_now && scheduled_at) {
-      const parsedSchedule = new Date(scheduled_at);
-      if (isNaN(parsedSchedule.getTime())) {
+      const parsedSchedule = parseDateTimeInTimeZone(scheduled_at, APP_TIMEZONE);
+      if (!parsedSchedule) {
         return NextResponse.json(
           { message: 'Invalid scheduled_at date/time.', errors: { scheduled_at: ['Please enter a valid schedule date and time.'] } },
           { status: 422 }
         );
       }
-      formattedScheduledAt = parsedSchedule.toISOString().slice(0, 19).replace('T', ' ');
+      formattedScheduledAt = toUtcSqlDatetime(parsedSchedule);
     }
 
     const cleanTargetType = ['all', 'groups', 'tags', 'contacts'].includes(target_type)

@@ -3,6 +3,7 @@
 import React from 'react';
 import { X, CheckCheck, Check, AlertCircle } from 'lucide-react';
 import { Message } from '@/lib/types';
+import { formatDateTimeInAppTz, formatTimeInAppTz } from '@/lib/dateFormat';
 
 interface Props {
   isOpen: boolean;
@@ -14,14 +15,13 @@ interface Props {
 
 function formatMessageInfoTime(value?: string | null): string {
   if (!value) return '—';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString([], {
+  const formatted = formatDateTimeInAppTz(value, {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
   });
+  return formatted || '—';
 }
 
 export default function MessageInfoModal({
@@ -52,7 +52,7 @@ export default function MessageInfoModal({
   const failedTime = formatMessageInfoTime(meta.failed_at || message.created_at);
 
   const bubbleTime = message.created_at
-    ? new Date(message.created_at).toLocaleTimeString([], {
+    ? formatTimeInAppTz(message.created_at, {
         hour: 'numeric',
         minute: '2-digit',
       })

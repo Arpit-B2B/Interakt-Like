@@ -1,4 +1,5 @@
 import mysql from 'mysql2/promise';
+import { APP_TIMEZONE, formatIsoInTimeZone } from '@/lib/timezone';
 
 let pool: mysql.Pool | null = null;
 
@@ -16,7 +17,14 @@ export function getDbPool(): mysql.Pool {
       idleTimeout: 60000,
       queueLimit: 0,
       dateStrings: true, // keeps timestamps in predictable 'YYYY-MM-DD HH:mm:ss' format
+      timezone: 'Z',
     });
+    const rawPool = (pool as any).pool;
+    if (rawPool && typeof rawPool.on === 'function') {
+      rawPool.on('connection', (conn: any) => {
+        conn.query("SET time_zone = '+00:00'");
+      });
+    }
   }
   return pool;
 }
@@ -64,18 +72,10 @@ export async function withTransaction<T>(
 }
 
 /**
- * Format database timestamp string (stored in UTC) into ISO 8601 string or null
+ * Format database timestamp string (stored in UTC) into ISO 8601 string in Atlanta (America/New_York) timezone or null
  */
 export function toIsoString(dateVal: any): string | null {
-  if (!dateVal) return null;
-  if (typeof dateVal === 'string') {
-    const trimmed = dateVal.trim();
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(trimmed)) {
-      return `${trimmed.replace(' ', 'T')}Z`;
-    }
-  }
-  const d = new Date(dateVal);
-  return isNaN(d.getTime()) ? String(dateVal) : d.toISOString();
+  return formatIsoInTimeZone(dateVal, APP_TIMEZONE);
 }
 
 /**

@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { queryOne, execute, withTransaction } from '@/lib/server/db';
 import { hashPassword, createSanctumToken } from '@/lib/server/auth';
 import { ensureDefaultDepartments } from '@/lib/server/departments';
+import { APP_TIMEZONE } from '@/lib/timezone';
 
 function slugify(text: string): string {
   return text
@@ -68,7 +69,7 @@ export async function POST(request: Request) {
     const defaultSettings = JSON.stringify({
       logo_url: null,
       currency: 'INR',
-      timezone: 'Asia/Kolkata',
+      timezone: APP_TIMEZONE,
       support_email: email,
       support_phone: null,
       allow_phone_search: true,

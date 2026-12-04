@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Campaign, CampaignRecipient } from '@/lib/types';
 import { api } from '@/lib/apiClient';
+import { formatTimeInAppTz } from '@/lib/dateFormat';
 import {
   Megaphone,
   ArrowLeft,
@@ -327,9 +328,9 @@ export default function CampaignAnalyticsView({ campaignId }: Props) {
 
                     <td className="py-2.5 px-4 text-[11px] text-slate-500 whitespace-nowrap">
                       {r.delivered_at
-                        ? new Date(r.delivered_at).toLocaleTimeString()
+                        ? formatTimeInAppTz(r.delivered_at)
                         : r.sent_at
-                        ? new Date(r.sent_at).toLocaleTimeString()
+                        ? formatTimeInAppTz(r.sent_at)
                         : '-'}
                     </td>
                   </tr>

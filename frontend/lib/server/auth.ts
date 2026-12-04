@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { NextRequest, NextResponse } from 'next/server';
 import { query, queryOne, execute, parseJson } from './db';
+import { APP_TIMEZONE } from '@/lib/timezone';
 
 export interface AuthenticatedUser {
   id: number;
@@ -269,7 +270,10 @@ export async function getAuthContext(request: Request | NextRequest): Promise<Au
       : null,
   };
 
-  const tenantSettings = parseJson<Record<string, any>>(tenantRow.settings, {});
+  const tenantSettings = {
+    ...parseJson<Record<string, any>>(tenantRow.settings, {}),
+    timezone: APP_TIMEZONE,
+  };
 
   const tenant: TenantInfo = {
     id: tenantRow.id,

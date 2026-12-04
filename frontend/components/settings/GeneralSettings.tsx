@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
+import { APP_TIMEZONE, APP_TIMEZONE_LABEL } from '@/lib/timezone';
 import {
   Building2,
   Image as ImageIcon,
@@ -24,7 +25,7 @@ export default function GeneralSettings() {
   const [industry, setIndustry] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [currency, setCurrency] = useState('INR');
-  const [timezone, setTimezone] = useState('Asia/Kolkata');
+  const [timezone, setTimezone] = useState(APP_TIMEZONE);
   const [supportEmail, setSupportEmail] = useState('');
   const [supportPhone, setSupportPhone] = useState('');
   const [startTime, setStartTime] = useState('09:00');
@@ -68,7 +69,7 @@ export default function GeneralSettings() {
         const s = t.settings || {};
         setLogoUrl(s.logo_url || '');
         setCurrency(s.currency || 'INR');
-        setTimezone(s.timezone || 'Asia/Kolkata');
+        setTimezone(APP_TIMEZONE);
         setSupportEmail(s.support_email || '');
         setSupportPhone(s.support_phone || '');
         setAutoAssign(s.auto_assign || 'manual');
@@ -282,19 +283,14 @@ export default function GeneralSettings() {
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Workspace Timezone *
+              Workspace Timezone (Fixed — Atlanta)
             </label>
             <select
               value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
+              disabled
+              className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-700 cursor-not-allowed font-semibold"
             >
-              <option value="Asia/Kolkata">Asia/Kolkata (IST +5:30)</option>
-              <option value="UTC">UTC (Coordinated Universal Time)</option>
-              <option value="America/New_York">America/New_York (EST / EDT)</option>
-              <option value="Europe/London">Europe/London (GMT / BST)</option>
-              <option value="Asia/Dubai">Asia/Dubai (GST +4:00)</option>
-              <option value="Asia/Singapore">Asia/Singapore (SGT +8:00)</option>
+              <option value={APP_TIMEZONE}>{APP_TIMEZONE_LABEL}</option>
             </select>
           </div>
         </div>

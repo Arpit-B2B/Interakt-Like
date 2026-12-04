@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson } from '@/lib/server/db';
 import { decryptSecret } from '@/lib/server/crypto';
+import { APP_TIMEZONE, formatIsoInTimeZone } from '@/lib/timezone';
 
 export async function POST(request: Request) {
   try {
@@ -140,10 +141,11 @@ export async function POST(request: Request) {
       errors.push(e.message);
     }
 
+    const syncedIso = formatIsoInTimeZone(new Date(), APP_TIMEZONE) || new Date().toISOString();
     const previousSynced = currentSettings.crm_integration?.synced_contacts_count || 0;
     currentSettings.crm_integration = {
       ...(currentSettings.crm_integration || {}),
-      last_sync_at: new Date().toISOString(),
+      last_sync_at: syncedIso,
       last_sync_status: errors.length === 0 ? 'success' : 'error',
       synced_contacts_count: previousSynced + syncedCount,
     };
@@ -163,7 +165,7 @@ export async function POST(request: Request) {
           : `CRM Sync failed: ${errors.join(', ')}`,
       synced_count: syncedCount,
       errors,
-      last_sync_at: new Date().toISOString(),
+      last_sync_at: syncedIso,
     });
   } catch (error: any) {
     console.error('CRM sync error:', error);

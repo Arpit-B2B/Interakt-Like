@@ -1,6 +1,7 @@
 import { query, queryOne } from './db';
 import { getConnectedWhatsAppAccount } from './whatsapp';
 import { QuotaInfo, QuotaLeaderboard, QuotaLeaderboardEntry } from '@/lib/types';
+import { APP_TIMEZONE, getTimeZonePeriodStartUtc, toUtcSqlDatetime } from '@/lib/timezone';
 
 interface CachedMetaQuota {
   fetchedAt: number;
@@ -71,63 +72,7 @@ export function parseMetaMessagingLimitTier(tierCode?: string | null): {
   return { dailyLimit: null, isUnlimited: false };
 }
 
-function getDatePartsInTimezone(date: Date, timeZone: string) {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
-  const parts = formatter.formatToParts(date);
-  const map: Record<string, number> = {};
-  for (const part of parts) {
-    if (part.type !== 'literal') {
-      map[part.type] = parseInt(part.value, 10);
-    }
-  }
-  return {
-    year: map.year,
-    month: map.month,
-    day: map.day,
-    hour: map.hour === 24 ? 0 : map.hour,
-    minute: map.minute,
-    second: map.second,
-  };
-}
-
-export function getTimezonePeriodStartUtc(
-  requestedTimeZone: string | null | undefined,
-  period: 'day' | 'month' | 'year',
-  now: Date = new Date()
-): string {
-  let tz = (requestedTimeZone || 'Asia/Kolkata').trim() || 'Asia/Kolkata';
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(now);
-  } catch {
-    tz = 'UTC';
-  }
-
-  const currentParts = getDatePartsInTimezone(now, tz);
-  const targetYear = currentParts.year;
-  const targetMonth = period === 'year' ? 1 : currentParts.month;
-  const targetDay = period === 'day' ? currentParts.day : 1;
-
-  // Target midnight represented as UTC epoch, refined twice for exact timezone offset
-  const targetAsUtc = Date.UTC(targetYear, targetMonth - 1, targetDay, 0, 0, 0);
-  let utcEpoch = targetAsUtc;
-
-  for (let i = 0; i < 2; i++) {
-    const p = getDatePartsInTimezone(new Date(utcEpoch), tz);
-    const localAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
-    utcEpoch -= localAsUtc - targetAsUtc;
-  }
-
-  return new Date(utcEpoch).toISOString().slice(0, 19).replace('T', ' ');
-}
+export const getTimezonePeriodStartUtc = getTimeZonePeriodStartUtc;
 
 async function fetchMetaPhoneQuota(tenantId: number): Promise<{
   connected: boolean;
@@ -296,11 +241,9 @@ export async function getDashboardQuotaAndUsage(params: {
 }> {
   const { tenantId, timeZone, includeLeaderboard } = params;
 
-  const rolling24hStartUtc = new Date(Date.now() - 24 * 60 * 60 * 1000)
-    .toISOString()
-    .slice(0, 19)
-    .replace('T', ' ');
-  const dayStartUtc = getTimezonePeriodStartUtc(timeZone, 'day');
+  const rolling24hStartUtc = toUtcSqlDatetime(new Date(Date.now() - 24 * 60 * 60 * 1000));
+
+  const dayStartUtc = getTimezonePeriodStartUtc(APP_TIMEZONE, 'day');
 
   const [meta, rollingRow, todayRow] = await Promise.all([
     fetchMetaPhoneQuota(tenantId),
@@ -358,8 +301,8 @@ export async function getDashboardQuotaAndUsage(params: {
     return { quota };
   }
 
-  const monthStartUtc = getTimezonePeriodStartUtc(timeZone, 'month');
-  const yearStartUtc = getTimezonePeriodStartUtc(timeZone, 'year');
+  const monthStartUtc = getTimezonePeriodStartUtc(APP_TIMEZONE, 'month');
+  const yearStartUtc = getTimezonePeriodStartUtc(APP_TIMEZONE, 'year');
 
   const [day, month, year] = await Promise.all([
     queryPeriodLeaderboard(tenantId, dayStartUtc),

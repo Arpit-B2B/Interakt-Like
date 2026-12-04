@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAuth, isSystemAdmin } from '@/lib/server/auth';
 import { query, queryOne } from '@/lib/server/db';
 import { getDashboardQuotaAndUsage } from '@/lib/server/quota';
+import { APP_TIMEZONE, getTimeZoneDayRangeUtc } from '@/lib/timezone';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,10 +15,9 @@ export async function GET(request: Request) {
 
     const tenantId = authOrResponse.user.tenant_id;
     const isAdminUser = isSystemAdmin(authOrResponse.user);
-    const tenantTimeZone = authOrResponse.tenant.settings?.timezone || 'Asia/Kolkata';
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStr = today.toISOString().slice(0, 19).replace('T', ' ');
+    const tenantTimeZone = APP_TIMEZONE;
+    const todayRange = getTimeZoneDayRangeUtc(0, tenantTimeZone);
+    const todayStr = todayRange.startUtc;
 
     // 1. WhatsApp Communication Real Metrics
     const totalConvRow = await queryOne<{ count: number }>(
@@ -59,32 +59,26 @@ export async function GET(request: Request) {
     const messagesOutboundToday = outboundTodayRow?.count || 0;
     const totalMessagesToday = messagesInboundToday + messagesOutboundToday;
 
-    // 2. 7-Day Activity Trends
+    // 2. 7-Day Activity Trends (Atlanta calendar days)
     const activityTrends = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
-      const dayLabel = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-
-      const dayStart = `${dateStr} 00:00:00`;
-      const dayEnd = `${dateStr} 23:59:59`;
+      const dayRange = getTimeZoneDayRangeUtc(i, tenantTimeZone);
 
       const inRow = await queryOne<{ count: number }>(
-        "SELECT COUNT(*) as count FROM messages WHERE tenant_id = ? AND direction = 'inbound' AND created_at BETWEEN ? AND ?",
-        [tenantId, dayStart, dayEnd]
+        "SELECT COUNT(*) as count FROM messages WHERE tenant_id = ? AND direction = 'inbound' AND created_at >= ? AND created_at < ?",
+        [tenantId, dayRange.startUtc, dayRange.nextDayStartUtc]
       );
       const outRow = await queryOne<{ count: number }>(
-        "SELECT COUNT(*) as count FROM messages WHERE tenant_id = ? AND direction = 'outbound' AND created_at BETWEEN ? AND ?",
-        [tenantId, dayStart, dayEnd]
+        "SELECT COUNT(*) as count FROM messages WHERE tenant_id = ? AND direction = 'outbound' AND created_at >= ? AND created_at < ?",
+        [tenantId, dayRange.startUtc, dayRange.nextDayStartUtc]
       );
 
       const inCount = inRow?.count || 0;
       const outCount = outRow?.count || 0;
 
       activityTrends.push({
-        date: dateStr,
-        label: dayLabel,
+        date: dayRange.dateStr,
+        label: dayRange.label,
         inbound: inCount,
         outbound: outCount,
         total: inCount + outCount,

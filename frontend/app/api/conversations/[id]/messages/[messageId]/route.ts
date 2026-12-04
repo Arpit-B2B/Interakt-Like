@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, userCanAccessConversation } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
+import { APP_TIMEZONE, formatIsoInTimeZone, toUtcSqlDatetime } from '@/lib/timezone';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,10 +49,10 @@ export async function PUT(
       return NextResponse.json({ message: 'Message cannot be empty.' }, { status: 422 });
     }
 
-    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const now = toUtcSqlDatetime();
     const meta: any = parseJson(message.metadata, {});
     meta.is_edited = true;
-    meta.edited_at = now;
+    meta.edited_at = formatIsoInTimeZone(new Date(), APP_TIMEZONE) || now;
     meta.original_message = meta.original_message || message.message;
 
     await execute(

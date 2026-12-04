@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Campaign } from '@/lib/types';
+import { formatDateInAppTz, formatDateTimeInAppTz } from '@/lib/dateFormat';
 import {
   Megaphone,
   Plus,
@@ -318,13 +319,13 @@ export default function CampaignList({
 
                       <td className="py-3 px-4 text-[11px] text-slate-500">
                         {c.completed_at ? (
-                          <div>Sent on {new Date(c.completed_at).toLocaleDateString()}</div>
+                          <div>Sent on {formatDateInAppTz(c.completed_at)}</div>
                         ) : c.scheduled_at ? (
                           <div className="text-purple-700 font-semibold">
-                            Scheduled: {new Date(c.scheduled_at).toLocaleString()}
+                            Scheduled: {formatDateTimeInAppTz(c.scheduled_at)}
                           </div>
                         ) : (
-                          <div>Created {c.created_at ? new Date(c.created_at).toLocaleDateString() : '-'}</div>
+                          <div>Created {c.created_at ? formatDateInAppTz(c.created_at) : '-'}</div>
                         )}
                       </td>
 

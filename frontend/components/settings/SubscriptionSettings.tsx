@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
 import { Plan, SubscriptionInfo } from '@/lib/types';
+import { formatDateInAppTz } from '@/lib/dateFormat';
 import {
   CreditCard,
   Check,
@@ -138,7 +139,7 @@ export default function SubscriptionSettings() {
             </h2>
             {subscriptionInfo?.subscription?.ends_at && (
               <p className="text-xs text-slate-500 mt-0.5">
-                Active through {new Date(subscriptionInfo.subscription.ends_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                Active through {formatDateInAppTz(subscriptionInfo.subscription.ends_at, { month: 'short', day: 'numeric', year: 'numeric' })}
               </p>
             )}
           </div>

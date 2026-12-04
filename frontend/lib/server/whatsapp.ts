@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { query, queryOne, execute, toIsoString, parseJson } from './db';
 import { decryptSecret, verifyHmacSha256Signature } from './crypto';
+import { APP_TIMEZONE, formatIsoInTimeZone } from '@/lib/timezone';
 import { notifyInboundWhatsAppPush } from './push';
 
 export interface WhatsAppWindowDetails {
@@ -39,7 +40,7 @@ export function getWindowDetails(windowExpiresAt: string | null | undefined): Wh
       time_remaining_formatted: '0m',
       warning: '24-Hour Window Closed. Only approved WhatsApp templates can be sent.',
       can_send_freeform: false,
-      expires_at: new Date(expiresTime).toISOString(),
+      expires_at: formatIsoInTimeZone(new Date(expiresTime), APP_TIMEZONE) || new Date(expiresTime).toISOString(),
     };
   }
 
@@ -59,7 +60,7 @@ export function getWindowDetails(windowExpiresAt: string | null | undefined): Wh
       ? `Window expires in ${formatted}. Send pending messages or quotations soon.`
       : null,
     can_send_freeform: true,
-    expires_at: new Date(expiresTime).toISOString(),
+    expires_at: formatIsoInTimeZone(new Date(expiresTime), APP_TIMEZONE) || new Date(expiresTime).toISOString(),
   };
 }
 
@@ -990,6 +991,7 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
       const currentRank = MESSAGE_STATUS_RANK[currentStatus] ?? 0;
       const incomingRank = MESSAGE_STATUS_RANK[newStatus] ?? -1;
 
+      const nowIso = formatIsoInTimeZone(new Date(), APP_TIMEZONE) || now;
       if (newStatus === 'failed' && errorObj) {
         meta.error = {
           code: errorObj.code || 0,
@@ -997,14 +999,14 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
           message: errorObj.message || errorObj.error_data?.details || 'Message could not be delivered by Meta',
           details: errorObj.error_data?.details || null,
         };
-        meta.failed_at = meta.failed_at || now;
+        meta.failed_at = meta.failed_at || nowIso;
       } else if (newStatus === 'sent') {
-        meta.sent_at = meta.sent_at || now;
+        meta.sent_at = meta.sent_at || nowIso;
       } else if (newStatus === 'delivered') {
-        meta.delivered_at = meta.delivered_at || now;
+        meta.delivered_at = meta.delivered_at || nowIso;
       } else if (newStatus === 'read') {
-        meta.delivered_at = meta.delivered_at || now;
-        meta.read_at = meta.read_at || now;
+        meta.delivered_at = meta.delivered_at || nowIso;
+        meta.read_at = meta.read_at || nowIso;
       }
 
       const shouldUpdateStatus =

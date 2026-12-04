@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { ContactGroup } from '@/lib/types';
+import { formatDateInAppTz } from '@/lib/dateFormat';
 import {
   Users,
   Plus,
@@ -204,7 +205,7 @@ export default function GroupList({
                         {group.created_at ? (
                           <div className="flex items-center gap-1">
                             <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                            <span>{new Date(group.created_at).toLocaleDateString()}</span>
+                            <span>{formatDateInAppTz(group.created_at)}</span>
                           </div>
                         ) : (
                           '-'

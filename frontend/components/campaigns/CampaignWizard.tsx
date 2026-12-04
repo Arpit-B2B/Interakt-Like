@@ -5,6 +5,12 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/apiClient';
 import { ContactGroup, Tag, WhatsAppTemplate } from '@/lib/types';
 import {
+  APP_TIMEZONE,
+  formatDateTimeLocalInTimeZone,
+  parseDateTimeInTimeZone,
+} from '@/lib/timezone';
+import { formatDateTimeInAppTz } from '@/lib/dateFormat';
+import {
   Megaphone,
   CheckCircle2,
   Clock,
@@ -290,8 +296,8 @@ export default function CampaignWizard() {
         setCurrentStep(1);
         return;
       }
-      const parsedDate = new Date(scheduledAt);
-      if (isNaN(parsedDate.getTime())) {
+      const parsedDate = parseDateTimeInTimeZone(scheduledAt, APP_TIMEZONE);
+      if (!parsedDate) {
         setError('Please provide a valid scheduled date and time.');
         setCurrentStep(1);
         return;
@@ -671,11 +677,12 @@ export default function CampaignWizard() {
               {sendTiming === 'later' && (
                 <div className="mt-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Select Date & Time
+                    Select Date & Time (Atlanta — EST / EDT)
                   </label>
                   <input
                     type="datetime-local"
                     value={scheduledAt}
+                    min={formatDateTimeLocalInTimeZone(new Date(), APP_TIMEZONE)}
                     onChange={(e) => setScheduledAt(e.target.value)}
                     className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-purple-500"
                   />
@@ -1223,7 +1230,11 @@ export default function CampaignWizard() {
                   <span className="font-bold text-purple-700">
                     {sendTiming === 'now'
                       ? 'Instant Dispatch'
-                      : `Scheduled for ${scheduledAt ? new Date(scheduledAt).toLocaleString() : 'TBD'}`}
+                      : `Scheduled for ${
+                          scheduledAt
+                            ? formatDateTimeInAppTz(parseDateTimeInTimeZone(scheduledAt, APP_TIMEZONE)) + ' (Atlanta)'
+                            : 'TBD'
+                        }`}
                   </span>
                 </div>
                 {hasMediaHeader && (

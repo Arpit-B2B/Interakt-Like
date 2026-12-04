@@ -26,13 +26,17 @@ function loadProjectEnv() {
 
 async function createDbConnection() {
   loadProjectEnv();
-  return mysql.createConnection({
+  const conn = await mysql.createConnection({
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 3306),
     user: process.env.DB_USERNAME || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_DATABASE || 'inerakt_saas',
+    timezone: 'Z',
+    dateStrings: true,
   });
+  await conn.execute("SET time_zone = '+00:00'");
+  return conn;
 }
 
 module.exports = {

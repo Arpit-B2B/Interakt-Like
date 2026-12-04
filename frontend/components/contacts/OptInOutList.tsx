@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
+import { formatDateInAppTz, formatDateTimeInAppTz } from '@/lib/dateFormat';
 import {
   Search,
   ShieldCheck,
@@ -418,9 +419,9 @@ export default function OptInOutList() {
                       </td>
                       <td className="py-3 px-4 text-[11px] text-slate-500 whitespace-nowrap">
                         {c.opt_in_updated_at
-                          ? new Date(c.opt_in_updated_at).toLocaleString()
+                          ? formatDateTimeInAppTz(c.opt_in_updated_at)
                           : c.last_interaction_at
-                          ? new Date(c.last_interaction_at).toLocaleDateString()
+                          ? formatDateInAppTz(c.last_interaction_at)
                           : '-'}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">

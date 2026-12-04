@@ -1,35 +1,98 @@
+import {
+  APP_TIMEZONE,
+  getTimeZoneDateParts,
+  parseValidDate,
+} from './timezone';
+
+export { parseValidDate };
+
 export interface DayGroup<T> {
   dayKey: string;
   label: string;
   items: T[];
 }
 
-export function parseValidDate(value?: string | Date | null): Date | null {
-  if (!value) return null;
-  const d = value instanceof Date ? value : new Date(value);
-  return isNaN(d.getTime()) ? null : d;
-}
-
 /**
- * Local calendar key ('YYYY-MM-DD') so midnight boundaries follow the user's local timezone.
+ * Atlanta (America/New_York) calendar key ('YYYY-MM-DD') so midnight boundaries follow Atlanta time.
  */
 export function getLocalDayKey(value?: string | Date | null): string {
   const d = parseValidDate(value);
   if (!d) return 'undated';
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+  const parts = getTimeZoneDateParts(d, APP_TIMEZONE);
+  const y = String(parts.year).padStart(4, '0');
+  const m = String(parts.month).padStart(2, '0');
+  const day = String(parts.day).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
 
 export function getLocalDayDiff(target: Date, now: Date = new Date()): number {
-  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const targetMidnight = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  const nowParts = getTimeZoneDateParts(now, APP_TIMEZONE);
+  const targetParts = getTimeZoneDateParts(target, APP_TIMEZONE);
+  const todayMidnight = Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day);
+  const targetMidnight = Date.UTC(targetParts.year, targetParts.month - 1, targetParts.day);
   return Math.round((todayMidnight - targetMidnight) / 86400000);
 }
 
 /**
- * Format a day divider label like WhatsApp: Today, Yesterday, Weekday (within 7 days), or '20 Nov 2026'.
+ * Format a date string in Atlanta (America/New_York) timezone.
+ */
+export function formatDateInAppTz(
+  value?: string | Date | null,
+  options: Intl.DateTimeFormatOptions = {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }
+): string {
+  const d = parseValidDate(value);
+  if (!d) return '';
+  return d.toLocaleDateString('en-US', {
+    ...options,
+    timeZone: APP_TIMEZONE,
+  });
+}
+
+/**
+ * Format a time string in Atlanta (America/New_York) timezone.
+ */
+export function formatTimeInAppTz(
+  value?: string | Date | null,
+  options: Intl.DateTimeFormatOptions = {
+    hour: 'numeric',
+    minute: '2-digit',
+  }
+): string {
+  const d = parseValidDate(value);
+  if (!d) return '';
+  return d.toLocaleTimeString('en-US', {
+    ...options,
+    timeZone: APP_TIMEZONE,
+  });
+}
+
+/**
+ * Format a date+time string in Atlanta (America/New_York) timezone.
+ */
+export function formatDateTimeInAppTz(
+  value?: string | Date | null,
+  options: Intl.DateTimeFormatOptions = {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }
+): string {
+  const d = parseValidDate(value);
+  if (!d) return '';
+  return d.toLocaleString('en-US', {
+    ...options,
+    timeZone: APP_TIMEZONE,
+  });
+}
+
+/**
+ * Format a day divider label like WhatsApp in Atlanta time: Today, Yesterday, Weekday (within 7 days), or 'Nov 20, 2026'.
  */
 export function formatWhatsAppDayLabel(
   value?: string | Date | null,
@@ -42,10 +105,13 @@ export function formatWhatsAppDayLabel(
   if (diffDays === 0) return 'Today';
   if (diffDays === 1) return 'Yesterday';
   if (diffDays >= 2 && diffDays <= 6) {
-    return d.toLocaleDateString(undefined, { weekday: 'long' });
+    return d.toLocaleDateString('en-US', {
+      weekday: 'long',
+      timeZone: APP_TIMEZONE,
+    });
   }
 
-  return d.toLocaleDateString(undefined, {
+  return formatDateInAppTz(d, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -53,16 +119,14 @@ export function formatWhatsAppDayLabel(
 }
 
 export function formatWhatsAppTime(value?: string | Date | null): string {
-  const d = parseValidDate(value);
-  if (!d) return '';
-  return d.toLocaleTimeString([], {
+  return formatTimeInAppTz(value, {
     hour: '2-digit',
     minute: '2-digit',
   });
 }
 
 /**
- * Format chat list row timestamp like WhatsApp: '11:43 PM' today, 'Yesterday', weekday, or short date.
+ * Format chat list row timestamp like WhatsApp in Atlanta time: '11:43 PM' today, 'Yesterday', weekday, or short date.
  */
 export function formatWhatsAppListTimestamp(value?: string | Date | null): string {
   const d = parseValidDate(value);
@@ -72,10 +136,13 @@ export function formatWhatsAppListTimestamp(value?: string | Date | null): strin
   if (diffDays === 0) return formatWhatsAppTime(d);
   if (diffDays === 1) return 'Yesterday';
   if (diffDays >= 2 && diffDays <= 6) {
-    return d.toLocaleDateString(undefined, { weekday: 'long' });
+    return d.toLocaleDateString('en-US', {
+      weekday: 'long',
+      timeZone: APP_TIMEZONE,
+    });
   }
 
-  return d.toLocaleDateString([], {
+  return formatDateInAppTz(d, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -91,7 +158,7 @@ export function formatWhatsAppFullDateTime(value?: string | Date | null): string
 }
 
 /**
- * Bucket items sequentially by local calendar day while preserving their existing order.
+ * Bucket items sequentially by Atlanta calendar day while preserving their existing order.
  */
 export function groupItemsByLocalDay<T>(
   items: T[],
