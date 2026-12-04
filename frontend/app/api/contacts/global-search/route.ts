@@ -41,27 +41,42 @@ export async function GET(request: NextRequest) {
     const adminUserIds = isAdminViewer ? [] : await getAdminUserIds(user.tenant_id);
 
     const queryParams: any[] = [user.tenant_id, ...searchParams];
-    let excludeAdminSql = '';
-    if (!isAdminViewer && adminUserIds.length > 0) {
+    let visibilityFilterSql = '';
+    if (!isAdminViewer) {
+      const hasAdminExclusion = adminUserIds.length > 0;
       const adminPlaceholders = adminUserIds.map(() => '?').join(',');
-      excludeAdminSql = `
-        AND NOT EXISTS (
-          SELECT 1 FROM conversations cv_adm
-          WHERE cv_adm.tenant_id = c.tenant_id
-            AND cv_adm.contact_id = c.id
-            AND cv_adm.assigned_user_id IN (${adminPlaceholders})
-        )
+
+      const adminConvExclusion = hasAdminExclusion
+        ? `AND NOT EXISTS (
+             SELECT 1 FROM conversations cv_adm
+             WHERE cv_adm.tenant_id = c.tenant_id
+               AND cv_adm.contact_id = c.id
+               AND cv_adm.assigned_user_id IN (${adminPlaceholders})
+           )`
+        : '';
+
+      const adminOwnerExclusion = hasAdminExclusion
+        ? `AND c.owner_id NOT IN (${adminPlaceholders})`
+        : '';
+
+      visibilityFilterSql = `
+        ${adminConvExclusion}
         AND (
-          c.owner_id IS NULL
-          OR c.owner_id NOT IN (${adminPlaceholders})
-          OR EXISTS (
-            SELECT 1 FROM conversations cv_nonadm
-            WHERE cv_nonadm.tenant_id = c.tenant_id
-              AND cv_nonadm.contact_id = c.id
-              AND cv_nonadm.assigned_user_id IS NOT NULL
+          EXISTS (
+            SELECT 1 FROM conversations cv_assigned
+            WHERE cv_assigned.tenant_id = c.tenant_id
+              AND cv_assigned.contact_id = c.id
+              AND cv_assigned.assigned_user_id IS NOT NULL
+          )
+          OR (
+            c.owner_id IS NOT NULL
+            ${adminOwnerExclusion}
           )
         )`;
-      queryParams.push(...adminUserIds, ...adminUserIds);
+
+      if (hasAdminExclusion) {
+        queryParams.push(...adminUserIds, ...adminUserIds);
+      }
     }
 
     const contacts = await query<any>(
@@ -73,7 +88,7 @@ export async function GET(request: NextRequest) {
        LEFT JOIN users uc ON c.created_by = uc.id
        WHERE c.tenant_id = ?
          AND (${whereParts.join(' OR ')})
-         ${excludeAdminSql}
+         ${visibilityFilterSql}
        ORDER BY c.last_interaction_at DESC, c.id DESC
        LIMIT 15`,
       queryParams
@@ -119,43 +134,49 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const results = contacts.map((c) => {
-      const contactConvs = convsByContact[c.id] || [];
-      const userConv = contactConvs.find(
-        (cv) => cv.assigned_user_id === user.id || sharedConvIdSet.has(Number(cv.id))
-      );
-      const conv = userConv || contactConvs[0] || null;
-      const assignedUserId = conv?.assigned_user_id ?? c.owner_id ?? null;
-      const assignedUserName = conv?.assigned_user_id
-        ? conv.assigned_user_name
-        : c.owner_id
-        ? c.owner_name
-        : null;
-      const assignedUserRole = conv?.assigned_user_id
-        ? conv.assigned_user_role
-        : c.owner_id
-        ? c.owner_role
-        : null;
+    const results = contacts
+      .map((c) => {
+        const contactConvs = convsByContact[c.id] || [];
+        const userConv = contactConvs.find(
+          (cv) => cv.assigned_user_id === user.id || sharedConvIdSet.has(Number(cv.id))
+        );
+        const conv = userConv || contactConvs[0] || null;
+        const assignedUserId = conv?.assigned_user_id ?? c.owner_id ?? null;
+        const assignedUserName = conv?.assigned_user_id
+          ? conv.assigned_user_name
+          : c.owner_id
+          ? c.owner_name
+          : null;
+        const assignedUserRole = conv?.assigned_user_id
+          ? conv.assigned_user_role
+          : c.owner_id
+          ? c.owner_role
+          : null;
 
-      const canAccess =
-        !isScoped ||
-        c.owner_id === user.id ||
-        c.created_by === user.id ||
-        Boolean(userConv);
+        if (!isAdminViewer && (!assignedUserId || !assignedUserName)) {
+          return null;
+        }
 
-      return {
-        id: c.id,
-        name: c.name,
-        company: c.company || null,
-        status: c.status,
-        masked_phone: maskPhoneLast4(c.phone),
-        assigned_user_id: assignedUserId,
-        assigned_user_name: assignedUserName || 'Unassigned',
-        assigned_user_role: assignedUserRole,
-        conversation_id: conv?.id || null,
-        can_access: canAccess,
-      };
-    });
+        const canAccess =
+          !isScoped ||
+          c.owner_id === user.id ||
+          c.created_by === user.id ||
+          Boolean(userConv);
+
+        return {
+          id: c.id,
+          name: c.name,
+          company: c.company || null,
+          status: c.status,
+          masked_phone: maskPhoneLast4(c.phone),
+          assigned_user_id: assignedUserId,
+          assigned_user_name: assignedUserName || 'Unassigned',
+          assigned_user_role: assignedUserRole,
+          conversation_id: conv?.id || null,
+          can_access: canAccess,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
 
     return NextResponse.json({ results, query: rawQuery });
   } catch (error: any) {
