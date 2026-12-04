@@ -134,7 +134,7 @@ export default function GlobalSearch() {
           }}
           placeholder="Search contacts (min 6 chars)..."
           aria-label="Global contact search"
-          className="w-full pl-9 pr-9 lg:pr-16 py-2 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
+          className="w-full pl-9 pr-9 lg:pr-16 py-2 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-full md:rounded-xl text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition"
         />
         <div className="absolute right-2.5 flex items-center gap-1">
           {isLoading ? (

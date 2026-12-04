@@ -16,14 +16,14 @@ export function Skeleton({ className = '', ...props }: SkeletonProps) {
 
 export function StatCardSkeleton() {
   return (
-    <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between space-y-4">
-      <div className="flex items-center justify-between">
-        <Skeleton className="h-3 w-28" />
-        <Skeleton className="h-8 w-8 rounded-xl" />
+    <div className="bg-white rounded-[30px] md:rounded-2xl px-4 py-3.5 sm:p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between space-y-3 sm:space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <Skeleton className="h-3 w-20 sm:w-28 rounded-full" />
+        <Skeleton className="h-7 w-7 sm:h-8 sm:w-8 rounded-full md:rounded-xl shrink-0" />
       </div>
       <div className="space-y-2">
-        <Skeleton className="h-7 w-20" />
-        <Skeleton className="h-3 w-36" />
+        <Skeleton className="h-6 sm:h-7 w-14 sm:w-20 rounded-full" />
+        <Skeleton className="h-3 w-24 sm:w-36 rounded-full" />
       </div>
     </div>
   );

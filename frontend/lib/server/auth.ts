@@ -309,6 +309,22 @@ export function isSystemAdmin(user: AuthenticatedUser): boolean {
   return user.role === 'System Admin' /* || user.role === 'super_admin' */;
 }
 
+/**
+ * Returns user IDs in the tenant holding an Admin role (e.g. System Admin).
+ */
+export async function getAdminUserIds(tenantId: number): Promise<number[]> {
+  const rows = await query<{ id: number }>(
+    `SELECT DISTINCT u.id
+     FROM users u
+     LEFT JOIN user_roles ur ON u.id = ur.user_id
+     LEFT JOIN roles r ON ur.role_id = r.id
+     WHERE u.tenant_id = ?
+       AND LOWER(COALESCE(r.name, u.role, '')) IN ('system admin', 'super_admin', 'tenant_admin', 'admin')`,
+    [tenantId]
+  );
+  return rows.map((r) => Number(r.id)).filter((id) => !isNaN(id));
+}
+
 export function canAssignChats(user: AuthenticatedUser): boolean {
   return isSystemAdmin(user) || hasPermission(user, 'assign_chats');
 }

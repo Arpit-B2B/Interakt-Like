@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, isDepartmentScopedUser, isSystemAdmin, getAdminUserIds } from '@/lib/server/auth';
 import { query } from '@/lib/server/db';
 import { maskPhoneLast4 } from '@/lib/server/contacts';
 
@@ -37,6 +37,33 @@ export async function GET(request: NextRequest) {
       searchParams.push(`%${cleanDigits}%`);
     }
 
+    const isAdminViewer = isSystemAdmin(user);
+    const adminUserIds = isAdminViewer ? [] : await getAdminUserIds(user.tenant_id);
+
+    const queryParams: any[] = [user.tenant_id, ...searchParams];
+    let excludeAdminSql = '';
+    if (!isAdminViewer && adminUserIds.length > 0) {
+      const adminPlaceholders = adminUserIds.map(() => '?').join(',');
+      excludeAdminSql = `
+        AND NOT EXISTS (
+          SELECT 1 FROM conversations cv_adm
+          WHERE cv_adm.tenant_id = c.tenant_id
+            AND cv_adm.contact_id = c.id
+            AND cv_adm.assigned_user_id IN (${adminPlaceholders})
+        )
+        AND (
+          c.owner_id IS NULL
+          OR c.owner_id NOT IN (${adminPlaceholders})
+          OR EXISTS (
+            SELECT 1 FROM conversations cv_nonadm
+            WHERE cv_nonadm.tenant_id = c.tenant_id
+              AND cv_nonadm.contact_id = c.id
+              AND cv_nonadm.assigned_user_id IS NOT NULL
+          )
+        )`;
+      queryParams.push(...adminUserIds, ...adminUserIds);
+    }
+
     const contacts = await query<any>(
       `SELECT c.id, c.name, c.phone, c.company, c.status, c.owner_id, c.created_by,
               uo.name AS owner_name, uo.role AS owner_role,
@@ -46,9 +73,10 @@ export async function GET(request: NextRequest) {
        LEFT JOIN users uc ON c.created_by = uc.id
        WHERE c.tenant_id = ?
          AND (${whereParts.join(' OR ')})
+         ${excludeAdminSql}
        ORDER BY c.last_interaction_at DESC, c.id DESC
        LIMIT 15`,
-      [user.tenant_id, ...searchParams]
+      queryParams
     );
 
     if (contacts.length === 0) {
@@ -97,11 +125,17 @@ export async function GET(request: NextRequest) {
         (cv) => cv.assigned_user_id === user.id || sharedConvIdSet.has(Number(cv.id))
       );
       const conv = userConv || contactConvs[0] || null;
-      const assignedUserId = conv?.assigned_user_id ?? c.owner_id ?? c.created_by ?? null;
-      const assignedUserName =
-        conv?.assigned_user_name || c.owner_name || c.creator_name || null;
-      const assignedUserRole =
-        conv?.assigned_user_role || c.owner_role || c.creator_role || null;
+      const assignedUserId = conv?.assigned_user_id ?? c.owner_id ?? null;
+      const assignedUserName = conv?.assigned_user_id
+        ? conv.assigned_user_name
+        : c.owner_id
+        ? c.owner_name
+        : null;
+      const assignedUserRole = conv?.assigned_user_id
+        ? conv.assigned_user_role
+        : c.owner_id
+        ? c.owner_role
+        : null;
 
       const canAccess =
         !isScoped ||
