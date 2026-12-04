@@ -81,3 +81,11 @@ export function canUserDeleteContacts(user: User | null | undefined): boolean {
   if (!user) return false;
   return user.role === 'System Admin';
 }
+
+/**
+ * Only System Admin is allowed to bulk import contacts.
+ */
+export function canUserBulkImportContacts(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return user.role === 'System Admin';
+}

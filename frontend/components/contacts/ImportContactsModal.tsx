@@ -29,6 +29,7 @@ interface PreviewSummary {
   total_rows: number;
   valid_count: number;
   duplicate_count: number;
+  existing_duplicate_count?: number;
   error_count: number;
   ready_to_import: number;
 }
@@ -52,6 +53,8 @@ export default function ImportContactsModal({
   const [duplicates, setDuplicates] = useState<any[]>([]);
   const [errors, setErrors] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'valid' | 'duplicates' | 'errors'>('valid');
+
+  const [importError, setImportError] = useState<string | null>(null);
 
   // Success state
   const [importResult, setImportResult] = useState<any | null>(null);
@@ -87,15 +90,21 @@ export default function ImportContactsModal({
     setImportResult(null);
     setSelectedGroupId('');
     setUpdateExisting(false);
+    setImportError(null);
   };
 
   if (!isOpen) return null;
 
   const handleFileChange = async (selectedFile: File) => {
     if (!selectedFile) return;
+    if (selectedFile.size > 10 * 1024 * 1024) {
+      setImportError('File exceeds the 10 MB limit. Please upload a smaller CSV/XLSX file.');
+      return;
+    }
     setFile(selectedFile);
     setIsParsing(true);
     setImportResult(null);
+    setImportError(null);
 
     try {
       const formData = new FormData();
@@ -103,17 +112,7 @@ export default function ImportContactsModal({
       formData.append('preview_only', 'true');
       if (updateExisting) formData.append('update_existing', 'true');
 
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/contacts/import', {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: formData,
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.message || 'Failed to parse import file');
-      }
+      const data = await api.postFormData('/contacts/import', formData);
 
       setPreviewSummary(data.summary);
       setSampleValid(data.sample_valid || []);
@@ -128,7 +127,7 @@ export default function ImportContactsModal({
         setActiveTab('errors');
       }
     } catch (err: any) {
-      alert(err.message || 'Error parsing file.');
+      setImportError(err.message || 'Error parsing file.');
       setFile(null);
     } finally {
       setIsParsing(false);
@@ -138,6 +137,7 @@ export default function ImportContactsModal({
   const handleConfirmImport = async () => {
     if (!file) return;
     setIsExecuting(true);
+    setImportError(null);
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -147,26 +147,22 @@ export default function ImportContactsModal({
         formData.append('target_group_id', selectedGroupId);
       }
 
-      const token = localStorage.getItem('token');
-      const response = await fetch('/api/contacts/import', {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: formData,
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.message || 'Failed to execute import.');
-      }
+      const data = await api.postFormData('/contacts/import', formData);
 
       setImportResult(data);
       onSuccess();
     } catch (err: any) {
-      alert(err.message || 'Error executing import.');
+      setImportError(err.message || 'Error executing import.');
     } finally {
       setIsExecuting(false);
     }
   };
+
+  const updatableExistingCount =
+    previewSummary?.existing_duplicate_count ?? previewSummary?.duplicate_count ?? 0;
+  const confirmCount = previewSummary
+    ? previewSummary.valid_count + (updateExisting ? updatableExistingCount : 0)
+    : 0;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -194,6 +190,13 @@ export default function ImportContactsModal({
 
         {/* Content Body */}
         <div className="p-5 overflow-y-auto flex-1 space-y-4">
+          {importError && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-semibold flex items-center gap-2">
+              <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{importError}</span>
+            </div>
+          )}
+
           {/* STEP 3: Success Screen */}
           {importResult ? (
             <div className="py-8 text-center space-y-4">
@@ -567,7 +570,7 @@ export default function ImportContactsModal({
               <button
                 type="button"
                 onClick={handleConfirmImport}
-                disabled={isExecuting || (previewSummary.valid_count === 0 && (!updateExisting || previewSummary.duplicate_count === 0))}
+                disabled={isExecuting || confirmCount === 0}
                 className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-50 flex items-center gap-1.5"
               >
                 {isExecuting ? (
@@ -579,7 +582,7 @@ export default function ImportContactsModal({
                   <>
                     <Check className="w-3.5 h-3.5 stroke-[3]" />
                     <span>
-                      Confirm & Import ({updateExisting ? previewSummary.valid_count + previewSummary.duplicate_count : previewSummary.valid_count}) Contacts
+                      Confirm & Import ({confirmCount}) Contacts
                     </span>
                   </>
                 )}

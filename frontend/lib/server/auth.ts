@@ -363,6 +363,10 @@ export function userCanManageCampaignAccess(user: AuthenticatedUser): boolean {
   return isSystemAdmin(user);
 }
 
+export function userCanBulkImportContacts(user: AuthenticatedUser): boolean {
+  return isSystemAdmin(user);
+}
+
 export async function requireCampaignAccess(
   request: Request | NextRequest
 ): Promise<AuthContext | NextResponse> {
