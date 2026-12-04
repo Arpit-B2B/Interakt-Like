@@ -135,9 +135,11 @@ export default function LoginPage() {
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[36rem] h-[36rem] bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10 text-center">
-        <div className="inline-flex h-12 w-12 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 items-center justify-center text-white font-extrabold text-2xl shadow-xl shadow-emerald-500/30">
-          W
-        </div>
+        <img
+          src="/icons/icon-192x192.png"
+          alt="B Chat Logo"
+          className="inline-block h-14 w-14 rounded-2xl shadow-xl shadow-emerald-500/25 border border-emerald-400/20"
+        />
         <h2 className="mt-4 text-2xl md:text-3xl font-extrabold text-white tracking-tight">
           {APP_NAME}
         </h2>

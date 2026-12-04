@@ -1,10 +1,13 @@
 /* eslint-disable no-restricted-globals */
-const SW_VERSION = '2026-12-03-v1';
+const SW_VERSION = '2026-12-05-v2';
 const STATIC_CACHE = `bchat-static-${SW_VERSION}`;
 
 const PRECACHE_ASSETS = [
   '/offline.html',
   '/manifest.webmanifest',
+  '/favicon.ico',
+  '/icons/icon-32x32.png',
+  '/icons/icon-48x48.png',
   '/icons/icon-192x192.png',
   '/icons/icon-512x512.png',
   '/icons/icon-maskable-192x192.png',
@@ -15,6 +18,7 @@ function isSafeStaticAsset(pathname) {
   if (
     pathname === '/offline.html' ||
     pathname === '/manifest.webmanifest' ||
+    pathname === '/favicon.ico' ||
     pathname.startsWith('/icons/') ||
     pathname.startsWith('/_next/static/')
   ) {

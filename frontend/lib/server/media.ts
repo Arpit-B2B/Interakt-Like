@@ -112,7 +112,7 @@ export async function processAndSaveUploadedMedia({
 }: {
   file: File;
   tenantId: number;
-  folder: 'campaigns' | 'attachments';
+  folder: 'campaigns' | 'attachments' | 'logos';
   expectedType?: string | null;
   allowAudio?: boolean;
 }): Promise<ProcessedMediaResult> {

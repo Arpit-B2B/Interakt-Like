@@ -201,11 +201,48 @@ function renderBChatIcon(size, { maskable = false, fullBleed = false } = {}) {
   return encodePng(size, size, rgba);
 }
 
+/**
+ * Package multiple PNG icon buffers into a valid multi-resolution .ico file.
+ */
+function encodeIco(pngBuffersWithSizes) {
+  const count = pngBuffersWithSizes.length;
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0); // reserved
+  header.writeUInt16LE(1, 2); // type = 1 (ICO)
+  header.writeUInt16LE(count, 4);
+
+  const dirEntries = [];
+  let offset = 6 + count * 16;
+
+  for (const { size, buffer } of pngBuffersWithSizes) {
+    const entry = Buffer.alloc(16);
+    entry[0] = size >= 256 ? 0 : size;
+    entry[1] = size >= 256 ? 0 : size;
+    entry[2] = 0; // color count
+    entry[3] = 0; // reserved
+    entry.writeUInt16LE(1, 4); // planes
+    entry.writeUInt16LE(32, 6); // bits per pixel
+    entry.writeUInt32LE(buffer.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    dirEntries.push(entry);
+    offset += buffer.length;
+  }
+
+  return Buffer.concat([
+    header,
+    ...dirEntries,
+    ...pngBuffersWithSizes.map((item) => item.buffer),
+  ]);
+}
+
 function main() {
   const iconsDir = path.resolve(__dirname, '../public/icons');
+  const publicFaviconPath = path.resolve(__dirname, '../public/favicon.ico');
   fs.mkdirSync(iconsDir, { recursive: true });
 
   const targets = [
+    { file: 'icon-32x32.png', size: 32, opts: { maskable: false, fullBleed: false } },
+    { file: 'icon-48x48.png', size: 48, opts: { maskable: false, fullBleed: false } },
     { file: 'icon-192x192.png', size: 192, opts: { maskable: false, fullBleed: false } },
     { file: 'icon-512x512.png', size: 512, opts: { maskable: false, fullBleed: false } },
     { file: 'icon-maskable-192x192.png', size: 192, opts: { maskable: true, fullBleed: true } },
@@ -219,6 +256,14 @@ function main() {
     fs.writeFileSync(outPath, png);
     console.log(`Generated ${t.file} (${png.length} bytes)`);
   }
+
+  const icoSizes = [16, 32, 48].map((size) => ({
+    size,
+    buffer: renderBChatIcon(size, { maskable: false, fullBleed: false }),
+  }));
+  const icoBuffer = encodeIco(icoSizes);
+  fs.writeFileSync(publicFaviconPath, icoBuffer);
+  console.log(`Generated public/favicon.ico (${icoBuffer.length} bytes)`);
 }
 
 main();

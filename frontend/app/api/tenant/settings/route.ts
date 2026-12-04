@@ -92,10 +92,21 @@ export async function PUT(request: Request) {
       return NextResponse.json({ message: 'Tenant not found.' }, { status: 404 });
     }
 
+    const normalizedLogoUrl = typeof logo_url === 'string' ? logo_url.trim() : '';
+    if (
+      normalizedLogoUrl &&
+      !/^(https?:\/\/|\/(storage|icons)\/)/i.test(normalizedLogoUrl)
+    ) {
+      return NextResponse.json(
+        { message: 'Logo URL must start with https://, http://, or be an uploaded /storage/ path.' },
+        { status: 422 }
+      );
+    }
+
     const currentSettings = parseJson<Record<string, any>>(tenant.settings, {});
     const newSettings = {
       ...currentSettings,
-      logo_url: logo_url ?? null,
+      logo_url: normalizedLogoUrl || null,
       currency,
       timezone: fixedTimezone,
       support_email: support_email ?? null,
