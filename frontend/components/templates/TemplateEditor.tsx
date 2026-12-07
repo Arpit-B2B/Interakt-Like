@@ -1,5 +1,7 @@
 'use client';
 
+import { META_MEDIA_GUIDELINES, type MetaMediaType } from '@/lib/metaMediaGuidelines';
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -46,6 +48,7 @@ interface TemplateButton {
   url_sample?: string;
   phone_number?: string;
   code?: string;
+  example?: string | string[];
 }
 
 export default function TemplateEditor({ mode, templateId }: Props) {
@@ -60,6 +63,16 @@ export default function TemplateEditor({ mode, templateId }: Props) {
   const [headerType, setHeaderType] = useState<'NONE' | 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT'>('NONE');
   const [headerText, setHeaderText] = useState('');
   const [headerSample, setHeaderSample] = useState('');
+  const [headerMediaPath, setHeaderMediaPath] = useState('');
+  const [headerMediaName, setHeaderMediaName] = useState('');
+  const [headerMediaMime, setHeaderMediaMime] = useState('');
+  const [headerMediaSize, setHeaderMediaSize] = useState<number | undefined>(undefined);
+  const [headerMediaForType, setHeaderMediaForType] = useState<MetaMediaType | ''>('');
+  const [headerSampleUrl, setHeaderSampleUrl] = useState('');
+  const [headerExistingHandle, setHeaderExistingHandle] = useState('');
+  const [isUploadingHeaderMedia, setIsUploadingHeaderMedia] = useState(false);
+  const [headerMediaError, setHeaderMediaError] = useState<string | null>(null);
+  const [headerMediaNotice, setHeaderMediaNotice] = useState<string | null>(null);
 
   // Body settings
   const [body, setBody] = useState(
@@ -130,11 +143,37 @@ export default function TemplateEditor({ mode, templateId }: Props) {
       setMetaTemplateId(tpl.meta_template_id || null);
 
       if (tpl.header) {
-        setHeaderType(tpl.header.type || 'TEXT');
+        const hType = tpl.header.type || 'TEXT';
+        setHeaderType(hType);
         setHeaderText(tpl.header.text || '');
+        setHeaderSample(tpl.header.sample_value || tpl.header.example?.header_text?.[0] || '');
+        const loadedPath = tpl.header.sample_media_path || tpl.header.file_path || '';
+        setHeaderMediaPath(loadedPath);
+        setHeaderMediaName(tpl.header.sample_media_name || tpl.header.file_name || '');
+        setHeaderMediaMime(tpl.header.sample_media_mime || tpl.header.mime_type || '');
+        setHeaderMediaSize(tpl.header.sample_media_size || tpl.header.file_size || undefined);
+        setHeaderMediaForType(
+          loadedPath && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(hType)
+            ? (hType as MetaMediaType)
+            : ''
+        );
+        setHeaderSampleUrl(tpl.header.sample_url || tpl.header.url || '');
+        setHeaderExistingHandle(
+          Array.isArray(tpl.header.example?.header_handle)
+            ? tpl.header.example.header_handle[0] || ''
+            : ''
+        );
       } else {
         setHeaderType('NONE');
         setHeaderText('');
+        setHeaderSample('');
+        setHeaderMediaPath('');
+        setHeaderMediaName('');
+        setHeaderMediaMime('');
+        setHeaderMediaSize(undefined);
+        setHeaderMediaForType('');
+        setHeaderSampleUrl('');
+        setHeaderExistingHandle('');
       }
 
       if (tpl.buttons && Array.isArray(tpl.buttons)) {
@@ -246,6 +285,69 @@ export default function TemplateEditor({ mode, templateId }: Props) {
     setButtons(newButtons);
   };
 
+  const handleHeaderMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType)) return;
+
+    const expectedMediaType = headerType as MetaMediaType;
+    setIsUploadingHeaderMedia(true);
+    setHeaderMediaError(null);
+    setHeaderMediaNotice(null);
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('expected_type', expectedMediaType);
+      const res = await api.postFormData('/inbox/upload-media', formData);
+
+      setIsDirty(true);
+      setHeaderMediaPath(res.file_path || '');
+      setHeaderMediaName(res.file_name || file.name);
+      setHeaderMediaMime(res.file_type || file.type);
+      setHeaderMediaSize(typeof res.file_size === 'number' ? res.file_size : file.size);
+      setHeaderMediaForType(expectedMediaType);
+      setHeaderSampleUrl('');
+      setHeaderMediaNotice(
+        res.notice ||
+          res.warning ||
+          `Sample ${expectedMediaType.toLowerCase()} uploaded and ready for Meta review.`
+      );
+    } catch (err: unknown) {
+      setHeaderMediaError(err instanceof Error ? err.message : 'Failed to upload sample media file.');
+    } finally {
+      setIsUploadingHeaderMedia(false);
+    }
+  };
+
+  const handleUseBuiltInHeaderSample = () => {
+    if (!['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType)) return;
+    const expectedMediaType = headerType as MetaMediaType;
+    const guideline = META_MEDIA_GUIDELINES[expectedMediaType];
+    setIsDirty(true);
+    setHeaderMediaError(null);
+    setHeaderMediaPath(guideline.samplePath);
+    setHeaderMediaName(guideline.sampleFileName);
+    setHeaderMediaMime(guideline.sampleMimeType);
+    setHeaderMediaSize(undefined);
+    setHeaderMediaForType(expectedMediaType);
+    setHeaderSampleUrl('');
+    setHeaderMediaNotice(`Using built-in Meta-compliant sample (${guideline.sampleFileName}).`);
+  };
+
+  const handleClearHeaderMedia = () => {
+    setIsDirty(true);
+    setHeaderMediaPath('');
+    setHeaderMediaName('');
+    setHeaderMediaMime('');
+    setHeaderMediaSize(undefined);
+    setHeaderMediaForType('');
+    setHeaderSampleUrl('');
+    setHeaderExistingHandle('');
+    setHeaderMediaError(null);
+    setHeaderMediaNotice(null);
+  };
+
   const handleUpdateButton = (index: number, updates: Partial<TemplateButton>) => {
     setIsDirty(true);
     setButtons(
@@ -297,11 +399,32 @@ export default function TemplateEditor({ mode, templateId }: Props) {
       }
     }
 
-    // When submitting to Meta, check that all body variables have sample values
+    // When submitting to Meta, check that media headers, body variables, and dynamic URL buttons have samples
     if (forMetaSubmission) {
+      if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType)) {
+        const hasUploadedForType = Boolean(headerMediaPath && headerMediaForType === headerType);
+        const hasValidUrl = /^https?:\/\//i.test(headerSampleUrl.trim());
+        const hasExistingHandle = headerExistingHandle.startsWith('4:');
+        if (!hasUploadedForType && !hasValidUrl && !hasExistingHandle) {
+          newErrors.header_sample = [
+            `A sample ${headerType.toLowerCase()} file or HTTPS URL is required by Meta to approve this template.`,
+          ];
+        }
+      }
+
       bodyVarMatches.forEach((varNum) => {
         if (!sampleValues[varNum] || !sampleValues[varNum].trim()) {
           newErrors[`sample_${varNum}`] = [`Sample value is required for variable {{${varNum}}}.`];
+        }
+      });
+
+      buttons.forEach((btn, idx) => {
+        if (btn.type === 'URL' && btn.url && /{{\d+}}/.test(btn.url)) {
+          if (!btn.url_sample?.trim() && !btn.example) {
+            newErrors[`button_${idx}_url_sample`] = [
+              `Button #${idx + 1} dynamic URL requires a sample value (e.g. ORD-9841) for Meta review.`,
+            ];
+          }
         }
       });
     }
@@ -355,13 +478,34 @@ export default function TemplateEditor({ mode, templateId }: Props) {
       };
 
       if (headerType !== 'NONE') {
+        const isMediaHeader = ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType);
+        const hasMediaForCurrentType =
+          isMediaHeader && headerMediaPath && (!headerMediaForType || headerMediaForType === headerType);
         payload.header = {
           type: headerType,
           text: headerType === 'TEXT' ? headerText.trim() : undefined,
           sample_value: headerType === 'TEXT' && headerSample ? headerSample : undefined,
+          ...(hasMediaForCurrentType
+            ? {
+                sample_media_path: headerMediaPath,
+                sample_media_name: headerMediaName || undefined,
+                sample_media_mime: headerMediaMime || undefined,
+                sample_media_size: headerMediaSize,
+              }
+            : {}),
+          ...(isMediaHeader && headerSampleUrl.trim()
+            ? { sample_url: headerSampleUrl.trim() }
+            : {}),
+          ...(isMediaHeader && headerExistingHandle
+            ? { example: { header_handle: [headerExistingHandle] } }
+            : {}),
         };
       } else {
         payload.header = null;
+      }
+
+      if (bodyVarMatches.length > 0) {
+        payload.sample_values = sampleValues;
       }
 
       if (buttons.length > 0) {
@@ -369,8 +513,10 @@ export default function TemplateEditor({ mode, templateId }: Props) {
           type: b.type,
           text: b.text.trim(),
           url: b.type === 'URL' ? b.url?.trim() : undefined,
+          url_sample: b.type === 'URL' && b.url_sample?.trim() ? b.url_sample.trim() : undefined,
           phone_number: b.type === 'PHONE_NUMBER' ? b.phone_number?.trim() : undefined,
           code: b.type === 'COPY_CODE' ? b.code?.trim() : undefined,
+          ...(b.example ? { example: b.example } : {}),
         }));
       } else {
         payload.buttons = null;
@@ -719,14 +865,147 @@ export default function TemplateEditor({ mode, templateId }: Props) {
                   </div>
                 )}
 
-                {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType) && (
-                  <div className="p-3 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-xs text-slate-600 flex items-center gap-2.5">
-                    <Info className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>
-                      Meta requires a media handle during message dispatch. When sending this template in chat or broadcasts, you will upload or link the {headerType.toLowerCase()} file.
-                    </span>
-                  </div>
-                )}
+                {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType) && (() => {
+                  const mediaKind = headerType as MetaMediaType;
+                  const guideline = META_MEDIA_GUIDELINES[mediaKind];
+                  const activeLocalPath =
+                    headerMediaForType === mediaKind ? headerMediaPath : '';
+                  const activeFileName =
+                    headerMediaForType === mediaKind ? headerMediaName : '';
+
+                  return (
+                    <div className="p-3.5 bg-emerald-50/40 border border-emerald-200 rounded-xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-900 block">
+                            Sample {headerType.toLowerCase()} for Meta Review *
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            {guideline.acceptedFormats} • {guideline.maxSizeLabel}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <label className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-2xs">
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>
+                              {isUploadingHeaderMedia
+                                ? 'Uploading...'
+                                : activeLocalPath
+                                ? 'Replace File'
+                                : `Upload ${headerType.toLowerCase()}`}
+                            </span>
+                            <input
+                              type="file"
+                              accept={guideline.acceptAttr}
+                              onChange={handleHeaderMediaUpload}
+                              disabled={isUploadingHeaderMedia}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleUseBuiltInHeaderSample}
+                            disabled={isUploadingHeaderMedia}
+                            className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-emerald-400 hover:text-emerald-700 text-slate-700 rounded-lg text-xs font-bold transition"
+                          >
+                            Use Sample
+                          </button>
+                        </div>
+                      </div>
+
+                      {activeLocalPath && (
+                        <div className="flex items-center justify-between gap-2 p-2.5 bg-white border border-emerald-200 rounded-lg">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {mediaKind === 'IMAGE' && (
+                              <ImageIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                            )}
+                            {mediaKind === 'VIDEO' && (
+                              <Video className="w-4 h-4 text-emerald-600 shrink-0" />
+                            )}
+                            {mediaKind === 'DOCUMENT' && (
+                              <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                            )}
+                            <div className="min-w-0">
+                              <span className="text-xs font-bold text-slate-800 block truncate">
+                                {activeFileName || activeLocalPath.split('/').pop()}
+                              </span>
+                              <span className="text-[10px] text-slate-400 block truncate">
+                                {headerMediaSize
+                                  ? `${Math.max(1, Math.round(headerMediaSize / 1024))} KB`
+                                  : 'Attached sample'}{' '}
+                                • Uploaded automatically to Meta during template submission
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleClearHeaderMedia}
+                            title="Remove sample media"
+                            className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+
+                      {!activeLocalPath && headerExistingHandle && (
+                        <div className="flex items-center justify-between gap-2 p-2.5 bg-white border border-slate-200 rounded-lg">
+                          <span className="text-[11px] font-semibold text-slate-700">
+                            Existing Meta sample handle attached (upload a new file above to replace it).
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleClearHeaderMedia}
+                            className="text-[11px] font-bold text-rose-600 hover:text-rose-700"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Or Paste Public HTTPS Sample URL
+                        </label>
+                        <input
+                          type="url"
+                          value={headerSampleUrl}
+                          onChange={(e) => {
+                            setIsDirty(true);
+                            setHeaderSampleUrl(e.target.value);
+                            if (e.target.value.trim()) {
+                              setHeaderMediaPath('');
+                              setHeaderMediaName('');
+                              setHeaderMediaMime('');
+                              setHeaderMediaSize(undefined);
+                              setHeaderMediaForType('');
+                            }
+                          }}
+                          placeholder={`https://example.com/sample.${mediaKind === 'IMAGE' ? 'jpg' : mediaKind === 'VIDEO' ? 'mp4' : 'pdf'}`}
+                          className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                        />
+                      </div>
+
+                      {headerMediaError && (
+                        <p className="text-[11px] font-semibold text-rose-600">
+                          {headerMediaError}
+                        </p>
+                      )}
+                      {headerMediaNotice && (
+                        <p className="text-[11px] font-semibold text-emerald-700">
+                          {headerMediaNotice}
+                        </p>
+                      )}
+
+                      <div className="flex items-start gap-2 text-[11px] text-slate-500 pt-1">
+                        <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>
+                          Meta requires a valid sample handle when approving media headers. Later when sending broadcasts or inbox chats, you can attach a customer-specific {headerType.toLowerCase()} or use this sample.
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             ) : (
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 flex items-center gap-2">
@@ -1001,17 +1280,33 @@ export default function TemplateEditor({ mode, templateId }: Props) {
                       </div>
 
                       {btn.type === 'URL' && (
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Website URL *
-                          </label>
-                          <input
-                            type="text"
-                            value={btn.url || ''}
-                            onChange={(e) => handleUpdateButton(idx, { url: e.target.value })}
-                            placeholder="https://example.com/order/{{1}}"
-                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
-                          />
+                        <div className="space-y-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Website URL *
+                            </label>
+                            <input
+                              type="text"
+                              value={btn.url || ''}
+                              onChange={(e) => handleUpdateButton(idx, { url: e.target.value })}
+                              placeholder="https://example.com/order/{{1}}"
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                            />
+                          </div>
+                          {btn.url && /{{\d+}}/.test(btn.url) && (
+                            <div>
+                              <label className="block text-[11px] font-bold text-emerald-700 mb-1">
+                                Sample URL Value for {"{{1}}"} *
+                              </label>
+                              <input
+                                type="text"
+                                value={btn.url_sample || ''}
+                                onChange={(e) => handleUpdateButton(idx, { url_sample: e.target.value })}
+                                placeholder="e.g. ORD-9841 or https://example.com/order/ORD-9841"
+                                className="w-full px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1106,31 +1401,75 @@ export default function TemplateEditor({ mode, templateId }: Props) {
                     </div>
                   )}
 
-                  {headerType === 'IMAGE' && (
-                    <div className="bg-slate-100 rounded-xl h-36 flex flex-col items-center justify-center text-slate-400 border border-slate-200 overflow-hidden">
-                      <ImageIcon className="w-8 h-8 text-slate-300 mb-1" />
-                      <span className="text-[11px] font-semibold">Image Header Preview</span>
-                    </div>
-                  )}
-
-                  {headerType === 'VIDEO' && (
-                    <div className="bg-slate-800 rounded-xl h-36 flex flex-col items-center justify-center text-white/80 border border-slate-700">
-                      <Video className="w-8 h-8 text-white/60 mb-1" />
-                      <span className="text-[11px] font-semibold">Video Header Preview</span>
-                    </div>
-                  )}
-
-                  {headerType === 'DOCUMENT' && (
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center gap-2">
-                      <FileText className="w-6 h-6 text-emerald-600 shrink-0" />
-                      <div className="text-left overflow-hidden">
-                        <span className="font-bold text-[11px] text-slate-900 block truncate">
-                          Attachment_Document.pdf
-                        </span>
-                        <span className="text-[10px] text-slate-400">PDF • 1.2 MB</span>
+                  {headerType === 'IMAGE' && (() => {
+                    const previewImgUrl =
+                      (headerMediaForType === 'IMAGE' ? headerMediaPath : '') ||
+                      headerSampleUrl.trim();
+                    return (
+                      <div className="bg-slate-100 rounded-xl h-36 flex flex-col items-center justify-center text-slate-400 border border-slate-200 overflow-hidden">
+                        {previewImgUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={previewImgUrl}
+                            alt="Template header preview"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <>
+                            <ImageIcon className="w-8 h-8 text-slate-300 mb-1" />
+                            <span className="text-[11px] font-semibold">Image Header Preview</span>
+                          </>
+                        )}
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
+
+                  {headerType === 'VIDEO' && (() => {
+                    const previewVidUrl =
+                      (headerMediaForType === 'VIDEO' ? headerMediaPath : '') ||
+                      headerSampleUrl.trim();
+                    return (
+                      <div className="bg-slate-800 rounded-xl h-36 flex flex-col items-center justify-center text-white/80 border border-slate-700 overflow-hidden">
+                        {previewVidUrl ? (
+                          <video
+                            src={previewVidUrl}
+                            controls
+                            className="w-full h-full object-cover bg-black"
+                          />
+                        ) : (
+                          <>
+                            <Video className="w-8 h-8 text-white/60 mb-1" />
+                            <span className="text-[11px] font-semibold">Video Header Preview</span>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {headerType === 'DOCUMENT' && (() => {
+                    const previewDocName =
+                      (headerMediaForType === 'DOCUMENT' ? headerMediaName : '') ||
+                      (headerSampleUrl.trim() ? headerSampleUrl.trim().split('/').pop() : '') ||
+                      'Attachment_Document.pdf';
+                    const sizeLabel = headerMediaSize
+                      ? headerMediaSize >= 1024 * 1024
+                        ? `${(headerMediaSize / (1024 * 1024)).toFixed(1)} MB`
+                        : `${Math.max(1, Math.round(headerMediaSize / 1024))} KB`
+                      : 'PDF Sample';
+                    return (
+                      <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center gap-2">
+                        <FileText className="w-6 h-6 text-emerald-600 shrink-0" />
+                        <div className="text-left overflow-hidden">
+                          <span className="font-bold text-[11px] text-slate-900 block truncate">
+                            {previewDocName}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            DOCUMENT • {sizeLabel}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Body Text */}
                   <div className="leading-relaxed whitespace-pre-wrap break-words text-slate-800 font-sans text-xs">

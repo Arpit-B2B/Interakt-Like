@@ -3,6 +3,7 @@ import path from 'path';
 import { query, queryOne, execute, toIsoString, parseJson } from './db';
 import { decryptSecret, verifyHmacSha256Signature } from './crypto';
 import { APP_TIMEZONE, formatIsoInTimeZone } from '@/lib/timezone';
+import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
 import { notifyInboundWhatsAppPush } from './push';
 
 export interface WhatsAppWindowDetails {
@@ -257,6 +258,514 @@ export async function resolvePublicMediaUrl(
   );
 }
 
+const EXT_TO_MIME: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.txt': 'text/plain',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.mp4': 'video/mp4',
+  '.3gp': 'video/3gpp',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.aac': 'audio/aac',
+  '.m4a': 'audio/mp4',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.amr': 'audio/amr',
+  '.opus': 'audio/opus',
+};
+
+const metaAppIdCache = new Map<string, string>();
+
+export function inferMediaMimeType(fileNameOrPath: string, providedMime?: string | null): string {
+  if (providedMime && providedMime.includes('/')) {
+    return providedMime.split(';')[0].trim().toLowerCase();
+  }
+  const cleanName = fileNameOrPath.split('?')[0].split('#')[0];
+  const ext = path.extname(cleanName).toLowerCase();
+  return EXT_TO_MIME[ext] || 'application/octet-stream';
+}
+
+async function readPublicMediaBuffer({
+  localFilePath,
+  mimeType,
+  fileName,
+}: {
+  localFilePath: string;
+  mimeType?: string;
+  fileName?: string;
+}): Promise<{ buffer: Buffer; fileName: string; mimeType: string }> {
+  const publicRoot = path.resolve(process.cwd(), 'public');
+  const rel = localFilePath.replace(/^\/+/, '');
+  const resolvedFile = path.resolve(publicRoot, rel);
+  if (!resolvedFile.startsWith(publicRoot + path.sep)) {
+    throw new Error('Invalid media file path.');
+  }
+
+  const buffer = await fs.promises.readFile(resolvedFile);
+  const resolvedName = fileName || path.basename(resolvedFile);
+  const resolvedMime = inferMediaMimeType(resolvedName, mimeType);
+  return { buffer, fileName: resolvedName, mimeType: resolvedMime };
+}
+
+/**
+ * Resolve Meta App ID from env or Graph API /app endpoint using the active access token.
+ */
+async function resolveMetaAppId(accessToken: string): Promise<{ appId?: string; error?: string }> {
+  const envAppId = (process.env.META_APP_ID || process.env.WHATSAPP_APP_ID || '').trim();
+  if (envAppId) return { appId: envAppId };
+
+  const cacheKey = accessToken.slice(-24);
+  const cached = metaAppIdCache.get(cacheKey);
+  if (cached) return { appId: cached };
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/app?access_token=${encodeURIComponent(accessToken)}`
+    );
+    const data = await res.json();
+    if (!res.ok || data.error || !data.id) {
+      return {
+        error:
+          data.error?.message ||
+          'Unable to resolve Meta App ID automatically. Set META_APP_ID in .env.local.',
+      };
+    }
+    const appId = String(data.id);
+    metaAppIdCache.set(cacheKey, appId);
+    return { appId };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Failed to look up Meta App ID.' };
+  }
+}
+
+/**
+ * Upload a sample media file (local /public file or HTTPS URL) via Meta's Resumable Upload API
+ * (`/{app-id}/uploads`) to obtain the `4::...` `header_handle` required by `/message_templates`.
+ */
+export async function uploadTemplateMediaSampleHandle({
+  accessToken,
+  localFilePath,
+  externalUrl,
+  mimeType,
+  fileName,
+}: {
+  accessToken: string;
+  localFilePath?: string | null;
+  externalUrl?: string | null;
+  mimeType?: string | null;
+  fileName?: string | null;
+}): Promise<{ success: boolean; handle?: string; error?: string }> {
+  try {
+    let buffer: Buffer;
+    let resolvedName = (fileName || '').trim();
+    let resolvedMime = (mimeType || '').trim();
+
+    if (localFilePath) {
+      const localData = await readPublicMediaBuffer({
+        localFilePath,
+        mimeType: resolvedMime || undefined,
+        fileName: resolvedName || undefined,
+      });
+      buffer = localData.buffer;
+      resolvedName = localData.fileName;
+      resolvedMime = localData.mimeType;
+    } else if (externalUrl && /^https?:\/\//i.test(externalUrl)) {
+      const fileRes = await fetch(externalUrl);
+      if (!fileRes.ok) {
+        return {
+          success: false,
+          error: `Failed to download sample media URL (${fileRes.status} ${fileRes.statusText}).`,
+        };
+      }
+      const arrBuf = await fileRes.arrayBuffer();
+      if (arrBuf.byteLength === 0) {
+        return { success: false, error: 'Downloaded sample media URL is empty (0 bytes).' };
+      }
+      if (arrBuf.byteLength > 50 * 1024 * 1024) {
+        return { success: false, error: 'Sample media file exceeds 50 MB limit.' };
+      }
+      buffer = Buffer.from(arrBuf);
+      const urlPathName = (() => {
+        try {
+          return path.basename(new URL(externalUrl).pathname);
+        } catch {
+          return '';
+        }
+      })();
+      resolvedName = resolvedName || urlPathName || 'template_sample';
+      resolvedMime = inferMediaMimeType(
+        resolvedName,
+        resolvedMime || fileRes.headers.get('content-type')
+      );
+    } else {
+      return { success: false, error: 'Sample media file path or valid HTTP(S) URL is required.' };
+    }
+
+    const { appId, error: appErr } = await resolveMetaAppId(accessToken);
+    if (!appId) {
+      return { success: false, error: appErr || 'Meta App ID could not be determined.' };
+    }
+
+    const sessionParams = new URLSearchParams({
+      file_name: resolvedName,
+      file_length: String(buffer.length),
+      file_type: resolvedMime,
+      access_token: accessToken,
+    });
+    const sessionRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(appId)}/uploads?${sessionParams.toString()}`,
+      { method: 'POST' }
+    );
+    const sessionData = await sessionRes.json();
+    if (!sessionRes.ok || sessionData.error || !sessionData.id) {
+      return {
+        success: false,
+        error:
+          sessionData.error?.error_user_msg ||
+          sessionData.error?.message ||
+          'Failed to start Meta resumable upload session for template media.',
+      };
+    }
+
+    const uploadRes = await fetch(
+      `https://graph.facebook.com/v21.0/${sessionData.id}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `OAuth ${accessToken}`,
+          file_offset: '0',
+        },
+        body: new Uint8Array(buffer),
+      }
+    );
+    const uploadData = await uploadRes.json();
+    if (!uploadRes.ok || uploadData.error || !uploadData.h) {
+      return {
+        success: false,
+        error:
+          uploadData.error?.error_user_msg ||
+          uploadData.error?.message ||
+          'Meta resumable upload succeeded without returning a media handle.',
+      };
+    }
+
+    return { success: true, handle: String(uploadData.h) };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : 'Template media upload error.' };
+  }
+}
+
+export function extractOrderedTemplateVariables(text: string): string[] {
+  const matches = text.match(/{{(\d+)}}/g) || [];
+  const nums = Array.from(new Set(matches.map((m) => m.replace(/[{}]/g, ''))));
+  return nums.sort((a, b) => Number(a) - Number(b));
+}
+
+export async function buildMetaTemplateComponents({
+  accessToken,
+  header,
+  body,
+  footer,
+  buttons,
+  sampleValues,
+}: {
+  accessToken: string;
+  header: WhatsAppTemplateHeader | null | undefined;
+  body: string;
+  footer?: string | null;
+  buttons?: WhatsAppTemplateButton[] | null;
+  sampleValues?: Record<string, string> | null;
+}): Promise<{
+  success: boolean;
+  components?: Record<string, unknown>[];
+  resolvedHeader?: WhatsAppTemplateHeader | null;
+  error?: string;
+  validationErrors?: Record<string, string[]>;
+}> {
+  const components: Record<string, unknown>[] = [];
+  let resolvedHeader: WhatsAppTemplateHeader | null = header ? { ...header } : null;
+
+  if (header && header.type && header.type !== 'NONE') {
+    const headerFormat = String(header.type).toUpperCase();
+
+    if (headerFormat === 'TEXT' && header.text) {
+      const headerVars = extractOrderedTemplateVariables(String(header.text));
+      const sampleVal =
+        (header.sample_value && String(header.sample_value).trim()) ||
+        (header.example?.header_text?.[0] && String(header.example.header_text[0]).trim()) ||
+        '';
+
+      if (headerVars.length > 0 && !sampleVal) {
+        return {
+          success: false,
+          error: `Sample value is required for header variable {{${headerVars[0]}}}.`,
+          validationErrors: {
+            header: [`Sample value is required for header variable {{${headerVars[0]}}}.`],
+          },
+        };
+      }
+
+      const textHeaderComp: Record<string, unknown> = {
+        type: 'HEADER',
+        format: 'TEXT',
+        text: String(header.text).trim(),
+      };
+      if (headerVars.length > 0 && sampleVal) {
+        const exampleObj = { header_text: [sampleVal] };
+        textHeaderComp.example = exampleObj;
+        resolvedHeader = { ...resolvedHeader, example: exampleObj };
+      }
+      components.push(textHeaderComp);
+    } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerFormat)) {
+      const sampleMediaPath = (header.sample_media_path || header.file_path || '').trim();
+      const sampleUrl = (header.sample_url || header.url || '').trim();
+      const existingHandle = Array.isArray(header.example?.header_handle)
+        ? String(header.example.header_handle[0] || '').trim()
+        : '';
+
+      let finalHandle = '';
+      if (sampleMediaPath || sampleUrl) {
+        const upRes = await uploadTemplateMediaSampleHandle({
+          accessToken,
+          localFilePath: sampleMediaPath || null,
+          externalUrl: sampleMediaPath ? null : sampleUrl,
+          mimeType: header.sample_media_mime || header.mime_type || null,
+          fileName: header.sample_media_name || header.file_name || null,
+        });
+        if (!upRes.success || !upRes.handle) {
+          return {
+            success: false,
+            error: upRes.error || `Failed to upload sample ${headerFormat.toLowerCase()} to Meta.`,
+            validationErrors: {
+              header_sample: [
+                upRes.error || `Failed to upload sample ${headerFormat.toLowerCase()} to Meta.`,
+              ],
+            },
+          };
+        }
+        finalHandle = upRes.handle;
+      } else if (existingHandle && existingHandle.startsWith('4:')) {
+        finalHandle = existingHandle;
+      } else {
+        const msg = `Sample ${headerFormat.toLowerCase()} file or URL is required by Meta to create a ${headerFormat} header template.`;
+        return {
+          success: false,
+          error: msg,
+          validationErrors: { header_sample: [msg] },
+        };
+      }
+
+      const mediaExample = { header_handle: [finalHandle] };
+      resolvedHeader = { ...resolvedHeader, example: mediaExample };
+      components.push({
+        type: 'HEADER',
+        format: headerFormat,
+        example: mediaExample,
+      });
+    }
+  }
+
+  if (body) {
+    const bodyComp: Record<string, unknown> = {
+      type: 'BODY',
+      text: body,
+    };
+    const bodyVars = extractOrderedTemplateVariables(body);
+    if (bodyVars.length > 0 && sampleValues) {
+      const orderedSamples = bodyVars.map((v) => String(sampleValues[v] || '').trim());
+      if (orderedSamples.every((s) => s.length > 0)) {
+        bodyComp.example = { body_text: [orderedSamples] };
+      }
+    }
+    components.push(bodyComp);
+  }
+
+  if (footer && footer.trim()) {
+    components.push({
+      type: 'FOOTER',
+      text: footer.trim(),
+    });
+  }
+
+  if (buttons && Array.isArray(buttons) && buttons.length > 0) {
+    const metaButtons = buttons.map((btn: WhatsAppTemplateButton) => {
+      const btnType = String(btn.type || '').toUpperCase();
+      if (btnType === 'URL') {
+        const rawUrl = String(btn.url || '').trim();
+        const urlVars = extractOrderedTemplateVariables(rawUrl);
+        const rawSample = String(btn.url_sample || '').trim();
+        let resolvedExample = '';
+        if (rawSample) {
+          resolvedExample = /^https?:\/\//i.test(rawSample)
+            ? rawSample
+            : rawUrl.replace(/{{(\d+)}}/g, rawSample);
+        } else if (Array.isArray(btn.example) && btn.example[0]) {
+          resolvedExample = String(btn.example[0]).trim();
+        } else if (typeof btn.example === 'string' && btn.example.trim()) {
+          resolvedExample = btn.example.trim();
+        }
+
+        return {
+          type: 'URL',
+          text: String(btn.text || '').trim(),
+          url: rawUrl,
+          ...(urlVars.length > 0 && resolvedExample ? { example: [resolvedExample] } : {}),
+        };
+      }
+      if (btnType === 'PHONE_NUMBER') {
+        return {
+          type: 'PHONE_NUMBER',
+          text: String(btn.text || '').trim(),
+          phone_number: String(btn.phone_number || '').trim(),
+        };
+      }
+      if (btnType === 'COPY_CODE') {
+        return {
+          type: 'COPY_CODE',
+          example: String(btn.code || btn.example || '').trim(),
+        };
+      }
+      return {
+        type: 'QUICK_REPLY',
+        text: String(btn.text || '').trim(),
+      };
+    });
+
+    components.push({
+      type: 'BUTTONS',
+      buttons: metaButtons,
+    });
+  }
+
+  return { success: true, components, resolvedHeader };
+}
+
+export async function submitMetaMessageTemplate({
+  tenantId,
+  name,
+  category,
+  language,
+  header,
+  body,
+  footer,
+  buttons,
+  sampleValues,
+  fallbackMetaId,
+}: {
+  tenantId: number;
+  name: string;
+  category: string;
+  language?: string;
+  header: WhatsAppTemplateHeader | null | undefined;
+  body: string;
+  footer?: string | null;
+  buttons?: WhatsAppTemplateButton[] | null;
+  sampleValues?: Record<string, string> | null;
+  fallbackMetaId?: string;
+}): Promise<{
+  ok: boolean;
+  statusCode?: number;
+  metaTemplateId?: string;
+  note?: string;
+  resolvedHeader?: WhatsAppTemplateHeader | null;
+  errorMessage?: string;
+  metaError?: unknown;
+  validationErrors?: Record<string, string[]>;
+}> {
+  const account = await getConnectedWhatsAppAccount(tenantId);
+
+  if (!account || !account.whatsapp_business_account_id || !account.access_token) {
+    return {
+      ok: true,
+      metaTemplateId: fallbackMetaId || '',
+      note: 'No active Meta WhatsApp Cloud API account connected; queued locally.',
+      resolvedHeader: header,
+    };
+  }
+
+  const built = await buildMetaTemplateComponents({
+    accessToken: account.access_token,
+    header,
+    body,
+    footer,
+    buttons,
+    sampleValues,
+  });
+
+  if (!built.success || !built.components) {
+    return {
+      ok: false,
+      statusCode: 422,
+      errorMessage: built.error || 'Template validation failed for Meta submission.',
+      validationErrors: built.validationErrors,
+    };
+  }
+
+  try {
+    const cleanName = name.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const metaRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(account.whatsapp_business_account_id)}/message_templates`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${account.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: cleanName,
+          category: (category || 'UTILITY').toUpperCase(),
+          language: language || 'en_US',
+          components: built.components,
+        }),
+      }
+    );
+
+    const metaData = await metaRes.json();
+    if (metaRes.ok && metaData.id) {
+      const realId = String(metaData.id);
+      return {
+        ok: true,
+        metaTemplateId: realId,
+        note: `Dispatched directly to Meta Cloud API queue (Meta Template ID: ${realId}).`,
+        resolvedHeader: built.resolvedHeader,
+      };
+    }
+
+    if (metaData.error) {
+      const detail = metaData.error.error_user_msg || metaData.error.message || 'Meta rejected the template format.';
+      return {
+        ok: false,
+        statusCode: 422,
+        errorMessage: detail,
+        metaError: metaData.error,
+      };
+    }
+
+    return {
+      ok: false,
+      statusCode: 422,
+      errorMessage: 'Unexpected response from Meta Graph API when creating template.',
+      metaError: metaData,
+    };
+  } catch (metaErr: unknown) {
+    console.warn('Meta template submit network error:', metaErr);
+    return {
+      ok: false,
+      statusCode: 502,
+      errorMessage: metaErr instanceof Error ? metaErr.message : 'Failed to contact Meta Graph API.',
+    };
+  }
+}
+
 /**
  * Upload a local file from /public to Meta WhatsApp Media API and return its persistent media_id
  */
@@ -278,34 +787,13 @@ export async function uploadMediaToMeta({
       return { success: false, error: 'No active WhatsApp Cloud API account connected.' };
     }
 
-    const publicRoot = path.resolve(process.cwd(), 'public');
-    const rel = localFilePath.replace(/^\/+/, '');
-    const resolvedFile = path.resolve(publicRoot, rel);
-    if (!resolvedFile.startsWith(publicRoot + path.sep)) {
-      return { success: false, error: 'Invalid media file path.' };
-    }
-
-    const fileBuffer = await fs.promises.readFile(resolvedFile);
-    const resolvedName = fileName || path.basename(resolvedFile);
-    const ext = path.extname(resolvedName).toLowerCase();
-    const resolvedMime =
-      mimeType ||
-      (ext === '.pdf'
-        ? 'application/pdf'
-        : ext === '.png'
-        ? 'image/png'
-        : ext === '.webp'
-        ? 'image/webp'
-        : ext === '.mp4'
-        ? 'video/mp4'
-        : ext === '.jpg' || ext === '.jpeg'
-        ? 'image/jpeg'
-        : 'application/octet-stream');
+    const { buffer: fileBuffer, fileName: resolvedName, mimeType: resolvedMime } =
+      await readPublicMediaBuffer({ localFilePath, mimeType, fileName });
 
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
     form.append('type', resolvedMime);
-    form.append('file', new Blob([fileBuffer], { type: resolvedMime }), resolvedName);
+    form.append('file', new Blob([new Uint8Array(fileBuffer)], { type: resolvedMime }), resolvedName);
 
     const metaRes = await fetch(
       `https://graph.facebook.com/v21.0/${encodeURIComponent(account.phone_number_id)}/media`,
@@ -571,9 +1059,12 @@ export async function sendMetaWhatsAppMessage({
 
     if (!metaRes.ok || metaData.error) {
       console.error('Meta Send Error:', metaData.error);
+      const errDetail = metaData.error?.error_data?.details
+        ? ` — ${metaData.error.error_data.details}`
+        : '';
       return {
         success: false,
-        error: metaData.error?.message || 'Meta Cloud API rejected the message.',
+        error: `${metaData.error?.message || 'Meta Cloud API rejected the message.'}${errDetail}`,
       };
     }
 

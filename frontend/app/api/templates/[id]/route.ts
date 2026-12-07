@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
+import { submitMetaMessageTemplate } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -96,6 +97,7 @@ export async function PUT(
       body: templateBody,
       footer,
       buttons,
+      sample_values,
       submit_to_meta,
     } = body;
 
@@ -170,11 +172,41 @@ export async function PUT(
 
     let newStatus = existing.status;
     let metaTemplateId = existing.meta_template_id;
+    let headerToSave = header;
+    let metaNote =
+      'Template dispatched to Meta Cloud API queue for review (usually reviewed within 1-24 hours).';
 
     if (submit_to_meta) {
+      const fallbackMetaId = metaTemplateId || 'waba_tpl_' + crypto.randomBytes(6).toString('hex');
+      const submitResult = await submitMetaMessageTemplate({
+        tenantId: user.tenant_id,
+        name: cleanName,
+        category,
+        language,
+        header,
+        body: templateBody,
+        footer,
+        buttons,
+        sampleValues: sample_values || null,
+        fallbackMetaId,
+      });
+
+      if (!submitResult.ok) {
+        return NextResponse.json(
+          {
+            message: submitResult.errorMessage || 'Meta rejected the template format.',
+            ...(submitResult.validationErrors ? { errors: submitResult.validationErrors } : {}),
+            ...(submitResult.metaError ? { error: submitResult.metaError } : {}),
+          },
+          { status: submitResult.statusCode || 422 }
+        );
+      }
+
       newStatus = 'submitted';
-      if (!metaTemplateId) {
-        metaTemplateId = 'waba_tpl_' + crypto.randomBytes(6).toString('hex');
+      metaTemplateId = submitResult.metaTemplateId || fallbackMetaId;
+      if (submitResult.note) metaNote = submitResult.note;
+      if (submitResult.resolvedHeader !== undefined) {
+        headerToSave = submitResult.resolvedHeader;
       }
     } else if (existing.status === 'rejected') {
       newStatus = 'draft';
@@ -188,7 +220,7 @@ export async function PUT(
         cleanName,
         category,
         language,
-        header ? JSON.stringify(header) : null,
+        headerToSave ? JSON.stringify(headerToSave) : null,
         templateBody,
         footer ? footer.trim() : null,
         buttons && buttons.length > 0 ? JSON.stringify(buttons) : null,
@@ -217,7 +249,7 @@ export async function PUT(
         ? {
             status: 'submitted',
             meta_id: metaTemplateId,
-            note: 'Template dispatched to Meta Cloud API queue for review (usually reviewed within 1-24 hours).',
+            note: metaNote,
           }
         : null,
     });

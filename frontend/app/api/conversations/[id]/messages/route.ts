@@ -15,6 +15,8 @@ import {
   resolveTemplateMediaHeaderParam,
 } from '@/lib/server/whatsapp';
 import { MediaUploadValidationError, processAndSaveUploadedMedia } from '@/lib/server/media';
+import { mergeMissingTemplateComponents, type MetaTemplateSendComponent } from '@/lib/templateParams';
+import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -345,7 +347,6 @@ export async function POST(
       const scopedUser = isDepartmentScopedUser(user);
       let templateName = isTemplate ? metadata?.template_name : undefined;
       let templateLanguage = isTemplate ? (metadata?.template_language || 'en_US') : undefined;
-      const components = isTemplate ? resolvedTemplateComponents : undefined;
 
       if (isTemplate && scopedUser) {
         if (templateName) {
@@ -414,6 +415,30 @@ export async function POST(
         }
       }
 
+      let templateComponents: MetaTemplateSendComponent[] | undefined =
+        isTemplate && Array.isArray(resolvedTemplateComponents)
+          ? resolvedTemplateComponents
+          : undefined;
+
+      if (isTemplate && templateName) {
+        const templateRow = await queryOne<{ header: unknown; buttons: unknown }>(
+          'SELECT header, buttons FROM templates WHERE tenant_id = ? AND name = ? LIMIT 1',
+          [user.tenant_id, templateName]
+        );
+        if (templateRow) {
+          const merged = mergeMissingTemplateComponents({
+            existingComponents: templateComponents || [],
+            templateHeader: parseJson<WhatsAppTemplateHeader | null>(templateRow.header, null),
+            templateButtons: parseJson<WhatsAppTemplateButton[] | null>(templateRow.buttons, null),
+            fallbackHeaderTextValue: conversation.contact_name || 'Customer',
+          });
+          if (merged.length > 0) {
+            templateComponents = merged;
+            metaPayload.components = merged;
+          }
+        }
+      }
+
       const metaResult = await sendMetaWhatsAppMessage({
         tenantId: user.tenant_id,
         toPhone: conversation.contact_phone,
@@ -421,7 +446,7 @@ export async function POST(
         text: finalMessageText,
         templateName,
         templateLanguage,
-        components,
+        components: templateComponents,
         skipTemplateFallback: scopedUser,
         mediaId: resolvedMediaId,
         mediaUrl: resolvedMediaUrl,
@@ -446,7 +471,7 @@ export async function POST(
           );
         }
         // If recipient not registered in Meta developer test list
-        if (errMsg.includes('131030') || errMsg.toLowerCase().includes('recipient')) {
+        if (errMsg.includes('131030') || errMsg.toLowerCase().includes('allowed list')) {
           return NextResponse.json(
             {
               message: `Meta Cloud API (#131030): ${conversation.contact_phone} is not allowed as a recipient on this Meta WhatsApp account.`,

@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
-import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
+import { submitMetaMessageTemplate } from '@/lib/server/whatsapp';
+import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,84 +42,52 @@ export async function POST(
       );
     }
 
-    const account = await getConnectedWhatsAppAccount(user.tenant_id);
+    const reqBody = await request.json().catch(() => ({}));
+    const sampleValues = reqBody?.sample_values || null;
 
-    let realMetaId = 'waba_tpl_' + crypto.randomBytes(6).toString('hex');
-    let metaNote = 'Template submitted for review.';
+    const existingHeader = parseJson<WhatsAppTemplateHeader | null>(template.header, null);
+    const parsedButtons = parseJson<WhatsAppTemplateButton[]>(template.buttons, []);
+    const fallbackMetaId = 'waba_tpl_' + crypto.randomBytes(6).toString('hex');
 
-    if (account && account.access_token && account.whatsapp_business_account_id) {
-      try {
-        const components: any[] = [];
-        if (template.header) {
-          const h: any = parseJson(template.header, null);
-          if (h && h.type) {
-            components.push({
-              type: 'HEADER',
-              format: h.type,
-              ...(h.type === 'TEXT' && h.text ? { text: h.text } : {}),
-            });
-          }
-        }
-        if (template.body) {
-          components.push({
-            type: 'BODY',
-            text: template.body,
-          });
-        }
-        if (template.footer) {
-          components.push({
-            type: 'FOOTER',
-            text: template.footer,
-          });
-        }
-        if (template.buttons) {
-          const btns = parseJson(template.buttons, []);
-          if (btns && btns.length > 0) {
-            components.push({
-              type: 'BUTTONS',
-              buttons: btns,
-            });
-          }
-        }
+    const submitResult = await submitMetaMessageTemplate({
+      tenantId: user.tenant_id,
+      name: template.name,
+      category: template.category,
+      language: template.language,
+      header: existingHeader,
+      body: template.body,
+      footer: template.footer,
+      buttons: parsedButtons,
+      sampleValues,
+      fallbackMetaId,
+    });
 
-        const metaRes = await fetch(
-          `https://graph.facebook.com/v21.0/${encodeURIComponent(account.whatsapp_business_account_id)}/message_templates`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${account.access_token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              name: template.name.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-              category: (template.category || 'UTILITY').toUpperCase(),
-              language: template.language || 'en_US',
-              components,
-            }),
-          }
-        );
-
-        const metaData = await metaRes.json();
-        if (metaRes.ok && metaData.id) {
-          realMetaId = String(metaData.id);
-          metaNote = `Dispatched directly to Meta Cloud API queue (Meta Template ID: ${realMetaId}).`;
-        } else if (metaData.error) {
-          console.warn('Meta template submit warning:', metaData.error);
-          return NextResponse.json(
-            { message: metaData.error.message || 'Meta rejected the template format.', error: metaData.error },
-            { status: 422 }
-          );
-        }
-      } catch (metaErr: any) {
-        console.warn('Meta submit network error:', metaErr);
-      }
+    if (!submitResult.ok) {
+      return NextResponse.json(
+        {
+          message: submitResult.errorMessage || 'Meta rejected the template format.',
+          ...(submitResult.validationErrors ? { errors: submitResult.validationErrors } : {}),
+          ...(submitResult.metaError ? { error: submitResult.metaError } : {}),
+        },
+        { status: submitResult.statusCode || 422 }
+      );
     }
+
+    const realMetaId = submitResult.metaTemplateId || fallbackMetaId;
+    const metaNote = submitResult.note || 'Template submitted for review.';
+    const updatedHeader = submitResult.resolvedHeader ?? existingHeader;
 
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
     await execute(
-      'UPDATE templates SET meta_template_id = ?, status = ?, updated_at = ? WHERE id = ?',
-      [realMetaId, 'submitted', nowStr, template.id]
+      'UPDATE templates SET header = ?, meta_template_id = ?, status = ?, updated_at = ? WHERE id = ?',
+      [
+        updatedHeader ? JSON.stringify(updatedHeader) : null,
+        realMetaId,
+        'submitted',
+        nowStr,
+        template.id,
+      ]
     );
 
     const updated = await queryOne<any>('SELECT * FROM templates WHERE id = ?', [template.id]);

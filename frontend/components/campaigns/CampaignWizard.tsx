@@ -3,7 +3,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/apiClient';
-import { ContactGroup, Tag, WhatsAppTemplate } from '@/lib/types';
+import { ContactGroup, Tag } from '@/lib/types';
+import {
+  extractDynamicButtonSlots,
+  extractHeaderTextVariables,
+  extractOrderedTemplateVars,
+} from '@/lib/templateParams';
 import {
   APP_TIMEZONE,
   formatDateTimeLocalInTimeZone,
@@ -130,20 +135,22 @@ export default function CampaignWizard() {
 
   const handleSelectTemplate = (template: any) => {
     setSelectedTemplate(template);
-    // Extract variables e.g. {{1}}, {{2}} from body
-    const bodyText = template.body || '';
-    const matches = Array.from(bodyText.matchAll(/\{\{(\d+)\}\}/g)).map((m: any) => m[1]);
-    const uniqueVars = Array.from(new Set(matches)).sort((a: any, b: any) => Number(a) - Number(b));
-    setTemplateVariables(uniqueVars as string[]);
+    const uniqueVars = extractOrderedTemplateVars(template.body || '');
+    setTemplateVariables(uniqueVars);
 
-    // Initialize mappings: {{1}} defaults to {{contact.name}}
+    // Initialize mappings: {{1}} defaults to {{contact.name}}, plus header & dynamic buttons
     const initialMap: Record<string, string> = {};
-    for (const v of uniqueVars as string[]) {
-      if (v === '1') {
-        initialMap[v] = '{{contact.name}}';
-      } else {
-        initialMap[v] = '';
-      }
+    for (const v of uniqueVars) {
+      initialMap[v] = v === '1' ? '{{contact.name}}' : '';
+    }
+    const hdrKeys = extractHeaderTextVariables(template.header);
+    for (const hk of hdrKeys) {
+      initialMap[`__header_${hk}`] =
+        template.header?.sample_value || template.header?.example?.header_text?.[0] || '';
+    }
+    const btnSlots = extractDynamicButtonSlots(template.buttons);
+    for (const slot of btnSlots) {
+      initialMap[`__btn_${slot.index}`] = slot.defaultValue || '';
     }
     setVariableMappings(initialMap);
     setMediaHeader(null);
@@ -163,6 +170,8 @@ export default function CampaignWizard() {
   const hasMediaHeader = Boolean(
     selectedHeaderType && ['IMAGE', 'DOCUMENT', 'VIDEO'].includes(selectedHeaderType)
   );
+  const templateHeaderVariables = extractHeaderTextVariables(selectedTemplate?.header);
+  const dynamicButtonSlots = extractDynamicButtonSlots(selectedTemplate?.buttons);
 
   const handleMediaFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -896,12 +905,22 @@ export default function CampaignWizard() {
                   return;
                 }
                 setError(null);
-                setCurrentStep(templateVariables.length > 0 || hasMediaHeader ? 3 : 4);
+                setCurrentStep(
+                  templateVariables.length > 0 ||
+                    hasMediaHeader ||
+                    templateHeaderVariables.length > 0 ||
+                    dynamicButtonSlots.length > 0
+                    ? 3
+                    : 4
+                );
               }}
               className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
             >
               <span>
-                {templateVariables.length > 0 || hasMediaHeader
+                {templateVariables.length > 0 ||
+                hasMediaHeader ||
+                templateHeaderVariables.length > 0 ||
+                dynamicButtonSlots.length > 0
                   ? 'Next: Variables & Media'
                   : 'Next: Audience'}
               </span>
@@ -999,6 +1018,86 @@ export default function CampaignWizard() {
                 </div>
               </div>
             ))}
+            </div>
+          )}
+
+          {(templateHeaderVariables.length > 0 || dynamicButtonSlots.length > 0) && (
+            <div className="space-y-4 max-w-lg">
+              {templateHeaderVariables.map((hk) => {
+                const mapKey = `__header_${hk}`;
+                const val = variableMappings[mapKey] || '';
+                return (
+                  <div key={mapKey} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                    <span className="font-bold text-xs text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md font-mono inline-block">
+                      Header Variable &#123;&#123;{hk}&#125;&#125;
+                    </span>
+                    <input
+                      type="text"
+                      value={val}
+                      onChange={(e) =>
+                        setVariableMappings((prev) => ({ ...prev, [mapKey]: e.target.value }))
+                      }
+                      placeholder={`Enter header variable {{${hk}}} value...`}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                );
+              })}
+
+              {dynamicButtonSlots.map((slot) => {
+                const mapKey = `__btn_${slot.index}`;
+                const val = variableMappings[mapKey] || '';
+                return (
+                  <div key={mapKey} className="p-3.5 bg-emerald-50/40 border border-emerald-200 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-xs text-emerald-800">
+                        {slot.subType === 'url'
+                          ? `Button "${slot.label}" Dynamic URL Parameter`
+                          : `Button "${slot.label}" Offer Code`}
+                      </span>
+                      {slot.urlTemplate && (
+                        <span className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]">
+                          {slot.urlTemplate}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {slot.subType === 'url' && (
+                        <select
+                          value={
+                            val === '{{contact.phone}}' || val === '{{contact.name}}'
+                              ? val
+                              : 'custom'
+                          }
+                          onChange={(e) => {
+                            const selected = e.target.value;
+                            setVariableMappings((prev) => ({
+                              ...prev,
+                              [mapKey]: selected === 'custom' ? slot.defaultValue || '' : selected,
+                            }));
+                          }}
+                          className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700"
+                        >
+                          <option value="custom">Custom Value / Suffix</option>
+                          <option value="{{contact.phone}}">Contact Phone</option>
+                          <option value="{{contact.name}}">Contact Name</option>
+                        </select>
+                      )}
+                      {val !== '{{contact.phone}}' && val !== '{{contact.name}}' && (
+                        <input
+                          type="text"
+                          value={val}
+                          onChange={(e) =>
+                            setVariableMappings((prev) => ({ ...prev, [mapKey]: e.target.value }))
+                          }
+                          placeholder={slot.defaultValue || 'e.g. ORD-9841'}
+                          className="flex-1 px-3 py-1.5 bg-white border border-emerald-200 rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-500"
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 

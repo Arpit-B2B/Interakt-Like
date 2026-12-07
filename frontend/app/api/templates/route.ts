@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
-import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
+import { buildMetaTemplateComponents, getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
 export const dynamic = 'force-dynamic';
 
@@ -172,33 +172,27 @@ export async function POST(request: Request) {
 
       if (account && account.access_token && account.whatsapp_business_account_id) {
         try {
-          const components: any[] = [];
-          if (header && header.type) {
-            components.push({
-              type: 'HEADER',
-              format: header.type,
-              ...(header.type === 'TEXT' && header.text ? { text: header.text } : {}),
-              ...(header.example ? { example: header.example } : {}),
-            });
+          const built = await buildMetaTemplateComponents({
+            accessToken: account.access_token,
+            header,
+            body: templateBody,
+            footer,
+            buttons,
+            sampleValues: body.sample_values || null,
+          });
+          if (!built.success || !built.components) {
+            return NextResponse.json(
+              {
+                message: built.error || 'Template validation failed for Meta submission.',
+                ...(built.validationErrors ? { errors: built.validationErrors } : {}),
+              },
+              { status: 422 }
+            );
           }
-          if (templateBody) {
-            components.push({
-              type: 'BODY',
-              text: templateBody,
-            });
+          if (header && typeof header === 'object' && built.resolvedHeader?.example) {
+            header.example = built.resolvedHeader.example;
           }
-          if (footer) {
-            components.push({
-              type: 'FOOTER',
-              text: footer.trim(),
-            });
-          }
-          if (buttons && Array.isArray(buttons) && buttons.length > 0) {
-            components.push({
-              type: 'BUTTONS',
-              buttons,
-            });
-          }
+          const components = built.components;
 
           const metaRes = await fetch(
             `https://graph.facebook.com/v21.0/${encodeURIComponent(account.whatsapp_business_account_id)}/message_templates`,

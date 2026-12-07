@@ -411,9 +411,9 @@ export default function ChatWindow({
           : undefined
       );
       setShowTemplateModal(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       scrollOnSendRef.current = false;
-      alert(err.message || 'Failed to send template');
+      throw err;
     } finally {
       setIsSending(false);
     }

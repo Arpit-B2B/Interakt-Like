@@ -4,6 +4,14 @@ import {
   resolveTemplateMediaHeaderParam,
 } from './whatsapp';
 import {
+  buildTemplateButtonSendComponents,
+  extractHeaderTextVariables,
+  mergeMissingTemplateComponents,
+  resolveRecipientTemplateValue,
+  type MetaTemplateSendComponent,
+} from '@/lib/templateParams';
+import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
+import {
   AuthenticatedUser,
   buildContactVisibilityCondition,
   resolveUserRoleAndPermissions,
@@ -87,11 +95,19 @@ export async function executeCampaignDispatch(
     [startStr, startStr, campaignId]
   );
 
-  const headerData = typeof template.header === 'string' ? parseJson(template.header, null) : template.header;
+  const headerData =
+    typeof template.header === 'string'
+      ? parseJson<WhatsAppTemplateHeader | null>(template.header, null)
+      : (template.header as WhatsAppTemplateHeader | null);
+  const buttonsData =
+    typeof template.buttons === 'string'
+      ? parseJson<WhatsAppTemplateButton[] | null>(template.buttons, null)
+      : (template.buttons as WhatsAppTemplateButton[] | null);
   const mediaHeader = templateParams?.__media_header || null;
 
   // Separate real body template variables (numeric/named keys) from internal config (__*)
   const varEntries = Object.entries(templateParams || {}).filter(([k]) => !k.startsWith('__'));
+  const headerTextVars = extractHeaderTextVariables(headerData);
 
   // Resolve media header once for the whole campaign batch
   let resolvedHeaderParam: any = null;
@@ -103,7 +119,7 @@ export async function executeCampaignDispatch(
     is_local_file?: boolean;
   } | null = null;
 
-  if (headerData && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerData.type)) {
+  if (headerData?.type && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerData.type)) {
     const resolved = await resolveTemplateMediaHeaderParam({
       tenantId: user.tenant_id,
       headerType: headerData.type,
@@ -132,28 +148,38 @@ export async function executeCampaignDispatch(
       renderedText = renderedText.replace(/\{\{1\}\}/g, recipient.name || 'Valued Customer');
 
       // 2. Build Meta template components payload
-      const components: any[] = [];
+      let components: MetaTemplateSendComponent[] = [];
 
-      // Header parameters (if media header resolved)
+      // Header parameters (if media header resolved or dynamic TEXT header variable)
       if (resolvedHeaderParam) {
         components.push({
           type: 'header',
           parameters: [resolvedHeaderParam],
         });
+      } else if (headerTextVars.length > 0) {
+        components.push({
+          type: 'header',
+          parameters: headerTextVars.map((hk) => ({
+            type: 'text',
+            text: resolveRecipientTemplateValue(
+              templateParams?.[`__header_${hk}`] ??
+                headerData?.sample_value ??
+                headerData?.example?.header_text?.[0],
+              recipient
+            ),
+          })),
+        });
       }
 
       // Body parameters
-      const bodyParams: any[] = [];
+      const bodyParams: Array<Record<string, unknown>> = [];
       const varKeys = varEntries.map(([k]) => k).sort((a, b) => Number(a) - Number(b));
       if (varKeys.length > 0) {
         for (const k of varKeys) {
-          let textVal = String(templateParams[k] ?? '');
-          if (textVal === '{{contact.name}}' || textVal === 'Name' || !textVal) {
-            textVal = recipient.name || 'Valued Customer';
-          } else if (textVal === '{{contact.phone}}' || textVal === 'Phone') {
-            textVal = recipient.phone || '';
-          }
-          bodyParams.push({ type: 'text', text: textVal });
+          bodyParams.push({
+            type: 'text',
+            text: resolveRecipientTemplateValue(templateParams[k], recipient),
+          });
         }
       } else if (renderedText !== (template.body || '')) {
         // Fallback for {{1}} if template had variables but no explicit mappings
@@ -164,6 +190,25 @@ export async function executeCampaignDispatch(
         components.push({
           type: 'body',
           parameters: bodyParams,
+        });
+      }
+
+      // Dynamic URL / Copy Code button parameters
+      if (Array.isArray(buttonsData) && buttonsData.length > 0) {
+        const buttonValueMap: Record<string, string> = {};
+        for (const [k, rawVal] of Object.entries(templateParams || {})) {
+          if (k.startsWith('__btn_')) {
+            const idxKey = k.slice('__btn_'.length);
+            buttonValueMap[idxKey] = resolveRecipientTemplateValue(rawVal, recipient, '');
+          }
+        }
+        const btnComps = buildTemplateButtonSendComponents(buttonsData, buttonValueMap);
+        components.push(...btnComps);
+        components = mergeMissingTemplateComponents({
+          existingComponents: components,
+          templateHeader: headerData,
+          templateButtons: buttonsData,
+          fallbackHeaderTextValue: recipient.name || 'Valued Customer',
         });
       }
 

@@ -1,6 +1,8 @@
 /* eslint-disable no-restricted-globals */
-const SW_VERSION = '2026-12-05-v2';
+const SW_VERSION = '2026-12-07-v3';
 const STATIC_CACHE = `bchat-static-${SW_VERSION}`;
+const IS_LOCAL_HOST =
+  self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
 
 const PRECACHE_ASSETS = [
   '/offline.html',
@@ -19,9 +21,12 @@ function isSafeStaticAsset(pathname) {
     pathname === '/offline.html' ||
     pathname === '/manifest.webmanifest' ||
     pathname === '/favicon.ico' ||
-    pathname.startsWith('/icons/') ||
-    pathname.startsWith('/_next/static/')
+    pathname.startsWith('/icons/')
   ) {
+    return true;
+  }
+  // Never cache unhashed next dev chunks on localhost dev server
+  if (pathname.startsWith('/_next/static/') && !IS_LOCAL_HOST) {
     return true;
   }
   return false;

@@ -7,6 +7,13 @@ import { useAuth } from '@/context/AuthContext';
 import { isScopedDepartmentUser } from '@/lib/department';
 import { META_MEDIA_GUIDELINES, MetaMediaType } from '@/lib/metaMediaGuidelines';
 import {
+  buildTemplateButtonSendComponents,
+  extractDynamicButtonSlots,
+  extractHeaderTextVariables,
+  extractOrderedTemplateVars,
+  normalizeDynamicUrlParam,
+} from '@/lib/templateParams';
+import {
   X,
   Send,
   FileCode,
@@ -54,6 +61,8 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
   const [variables, setVariables] = useState<Record<string, string>>({});
+  const [headerTextVars, setHeaderTextVars] = useState<Record<string, string>>({});
+  const [buttonParams, setButtonParams] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -110,13 +119,29 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
     setMediaNotice(null);
     setMediaInputMode('upload');
 
-    const matches = (tpl.body || '').match(/\{\{(\d+)\}\}/g) || [];
+    const uniqueBodyKeys = extractOrderedTemplateVars(tpl.body || '');
     const vars: Record<string, string> = {};
-    matches.forEach((m, idx) => {
-      const num = m.replace(/[\{\}]/g, '');
+    uniqueBodyKeys.forEach((num, idx) => {
       vars[num] = idx === 0 ? contactName : '';
     });
     setVariables(vars);
+
+    const hdrKeys = extractHeaderTextVariables(tpl.header);
+    const hdrVars: Record<string, string> = {};
+    hdrKeys.forEach((num, idx) => {
+      hdrVars[num] =
+        (idx === 0
+          ? tpl.header?.sample_value || tpl.header?.example?.header_text?.[0]
+          : undefined) || '';
+    });
+    setHeaderTextVars(hdrVars);
+
+    const btnSlots = extractDynamicButtonSlots(tpl.buttons);
+    const initBtnParams: Record<string, string> = {};
+    btnSlots.forEach((slot) => {
+      initBtnParams[String(slot.index)] = slot.defaultValue || '';
+    });
+    setButtonParams(initBtnParams);
   };
 
   if (!isOpen) return null;
@@ -128,6 +153,8 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   const selectedHeaderType = hasMediaHeader ? (headerTypeUpper as MetaMediaType) : null;
   const guideline = selectedHeaderType ? META_MEDIA_GUIDELINES[selectedHeaderType] : null;
   const activeMediaPreviewUrl = mediaHeader?.file_path || mediaHeader?.url || '';
+  const headerTextKeys = extractHeaderTextVariables(headerObj);
+  const dynamicButtonSlots = extractDynamicButtonSlots(selectedTemplate?.buttons);
 
   const handleMediaFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -199,11 +226,42 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
       return;
     }
 
+    for (const k of headerTextKeys) {
+      if (!headerTextVars[k]?.trim()) {
+        setError(`Please enter a value for header variable {{${k}}}.`);
+        return;
+      }
+    }
+
+    for (const slot of dynamicButtonSlots) {
+      const val = (buttonParams[String(slot.index)] ?? slot.defaultValue ?? '').trim();
+      if (!val) {
+        setError(
+          slot.subType === 'url'
+            ? `Please provide a dynamic URL parameter for button "${slot.label}".`
+            : `Please provide a coupon code for button "${slot.label}".`
+        );
+        return;
+      }
+    }
+
     setSending(true);
     setError(null);
     try {
       const components: any[] = [];
       const varKeys = Object.keys(variables).sort((a, b) => Number(a) - Number(b));
+
+      if (!selectedHeaderType && headerTextKeys.length > 0) {
+        components.push({
+          type: 'header',
+          parameters: headerTextKeys
+            .sort((a, b) => Number(a) - Number(b))
+            .map((k) => ({
+              type: 'text',
+              text: headerTextVars[k].trim(),
+            })),
+        });
+      }
 
       if (varKeys.length > 0) {
         components.push({
@@ -214,6 +272,10 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
           })),
         });
       }
+
+      components.push(
+        ...buildTemplateButtonSendComponents(selectedTemplate.buttons, buttonParams)
+      );
 
       let resolvedMediaHeader: TemplateMediaHeaderSelection | null = null;
       if (selectedHeaderType) {
@@ -595,16 +657,36 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
                 </div>
               )}
 
-              {/* Dynamic Variables Inputs */}
-              {Object.keys(variables).length > 0 && (
+              {/* Dynamic Header / Body / Button Variables Inputs */}
+              {(headerTextKeys.length > 0 ||
+                Object.keys(variables).length > 0 ||
+                dynamicButtonSlots.length > 0) && (
                 <div className="space-y-2.5 pt-2 border-t border-slate-100">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     Template Parameters
                   </div>
+
+                  {headerTextKeys.map((key) => (
+                    <div key={`hdr-${key}`}>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Header Variable {`{{${key}}}`}
+                      </label>
+                      <input
+                        type="text"
+                        value={headerTextVars[key] || ''}
+                        onChange={(e) =>
+                          setHeaderTextVars((prev) => ({ ...prev, [key]: e.target.value }))
+                        }
+                        placeholder={`Value for header {{${key}}}`}
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  ))}
+
                   {Object.keys(variables).map((key) => (
                     <div key={key}>
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Variable {`{{${key}}}`}
+                        Body Variable {`{{${key}}}`}
                       </label>
                       <input
                         type="text"
@@ -617,6 +699,49 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
                       />
                     </div>
                   ))}
+
+                  {dynamicButtonSlots.map((slot) => {
+                    const currentVal = buttonParams[String(slot.index)] ?? '';
+                    const normalizedSuffix =
+                      slot.subType === 'url'
+                        ? normalizeDynamicUrlParam(currentVal, slot.urlTemplate)
+                        : currentVal;
+                    const resolvedUrlPreview =
+                      slot.urlTemplate?.replace(/\{\{\d+\}\}/g, normalizedSuffix || '{{1}}') || '';
+
+                    return (
+                      <div
+                        key={`btn-slot-${slot.index}`}
+                        className="p-2.5 bg-emerald-50/50 border border-emerald-200 rounded-xl space-y-1.5"
+                      >
+                        <label className="block text-[11px] font-semibold text-slate-700">
+                          {slot.subType === 'url'
+                            ? `Button "${slot.label}" Dynamic URL Parameter *`
+                            : `Button "${slot.label}" Offer Code *`}
+                        </label>
+                        <input
+                          type="text"
+                          value={currentVal}
+                          onChange={(e) =>
+                            setButtonParams((prev) => ({
+                              ...prev,
+                              [String(slot.index)]: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            slot.defaultValue ||
+                            (slot.subType === 'url' ? 'e.g. ORD-9841' : 'e.g. SAVE20')
+                          }
+                          className="w-full px-3 py-1.5 bg-white border border-emerald-200 rounded-lg text-xs font-mono focus:outline-none focus:border-emerald-500"
+                        />
+                        {slot.subType === 'url' && resolvedUrlPreview && (
+                          <div className="text-[10px] text-slate-500 truncate font-mono">
+                            Target URL: {resolvedUrlPreview}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -726,7 +851,14 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
                         )
                       ) : (
                         <div className="font-extrabold text-slate-900 text-left">
-                          {selectedTemplate.header.text}
+                          {headerTextKeys.reduce(
+                            (acc, k) =>
+                              acc.replace(
+                                new RegExp(`\\{\\{${k}\\}\\}`, 'g'),
+                                headerTextVars[k] || `{{${k}}}`
+                              ),
+                            selectedTemplate.header.text || ''
+                          )}
                         </div>
                       )}
                     </div>

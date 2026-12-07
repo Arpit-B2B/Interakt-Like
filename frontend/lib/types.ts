@@ -134,6 +134,37 @@ export interface MessageAttachment {
   file_size: number;
 }
 
+export interface WhatsAppTemplateHeader {
+  type?: 'NONE' | 'TEXT' | 'IMAGE' | 'DOCUMENT' | 'VIDEO';
+  text?: string | null;
+  sample_value?: string | null;
+  sample_media_path?: string | null;
+  sample_media_name?: string | null;
+  sample_media_mime?: string | null;
+  sample_media_size?: number | null;
+  sample_url?: string | null;
+  file_path?: string | null;
+  file_name?: string | null;
+  mime_type?: string | null;
+  file_size?: number | null;
+  url?: string | null;
+  example?: {
+    header_text?: string[];
+    header_handle?: string[];
+  } | null;
+}
+
+export interface WhatsAppTemplateButton {
+  type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'COPY_CODE';
+  text: string;
+  url?: string;
+  url_type?: 'static' | 'dynamic';
+  url_sample?: string;
+  phone_number?: string;
+  code?: string;
+  example?: string | string[];
+}
+
 export interface WhatsAppTemplate {
   id: number;
   tenant_id?: number;
@@ -142,10 +173,10 @@ export interface WhatsAppTemplate {
   name: string;
   category: 'marketing' | 'utility' | 'authentication';
   language: string;
-  header?: { type?: 'TEXT' | 'IMAGE' | 'DOCUMENT' | 'VIDEO'; text?: string } | null;
+  header?: WhatsAppTemplateHeader | null;
   body: string;
   footer?: string | null;
-  buttons?: Array<{ type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER'; text: string; url?: string; phone_number?: string }> | null;
+  buttons?: WhatsAppTemplateButton[] | null;
   meta_template_id?: string | null;
   status: 'draft' | 'submitted' | 'approved' | 'rejected';
   created_at?: string;
