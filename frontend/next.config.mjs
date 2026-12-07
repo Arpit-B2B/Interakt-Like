@@ -10,6 +10,14 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  async rewrites() {
+    return [
+      {
+        source: '/storage/:path*',
+        destination: '/api/storage/:path*',
+      },
+    ];
+  },
   async headers() {
     return [
       {
