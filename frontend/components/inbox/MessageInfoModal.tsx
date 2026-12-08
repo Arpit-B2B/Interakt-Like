@@ -4,6 +4,8 @@ import React from 'react';
 import { X, CheckCheck, Check, AlertCircle } from 'lucide-react';
 import { Message } from '@/lib/types';
 import { formatDateTimeInAppTz, formatTimeInAppTz } from '@/lib/dateFormat';
+import { resolveWhatsAppError } from '@/lib/whatsappErrors';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 interface Props {
   isOpen: boolean;
@@ -28,6 +30,7 @@ export default function MessageInfoModal({
   isOpen,
   onClose,
   message,
+  contactPhone,
 }: Props) {
   if (!isOpen || !message) return null;
 
@@ -35,6 +38,7 @@ export default function MessageInfoModal({
   const meta = message.metadata || {};
   const error = meta.error;
   const isFailed = message.status === 'failed' || Boolean(error);
+  const resolvedError = isFailed && error ? resolveWhatsAppError(error) : null;
   const isRead = message.status === 'read';
   const isDelivered = message.status === 'delivered' || isRead;
 
@@ -66,14 +70,11 @@ export default function MessageInfoModal({
   const displayBody = message.message?.trim() ? message.message : fallbackMediaLabel;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
+    <ModalPortal
+      onBackdropClick={onClose}
+      backdropClassName="bg-slate-900/50 backdrop-blur-xs"
     >
-      <div
-        className="bg-white rounded-2xl w-full max-w-sm shadow-2xl border border-slate-200 overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="bg-white rounded-2xl w-full max-w-sm shadow-2xl border border-slate-200 overflow-hidden max-h-[90dvh] overflow-y-auto">
         {/* Minimal WhatsApp-style Header */}
         <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-900">Message info</h3>
@@ -125,17 +126,61 @@ export default function MessageInfoModal({
               </div>
             </div>
           ) : isFailed ? (
-            <div className="divide-y divide-slate-100 border border-rose-200/80 rounded-xl bg-rose-50/50 text-xs">
-              <div className="px-3.5 py-2.5 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-medium text-rose-700">
-                  <AlertCircle className="w-4 h-4 text-rose-500" />
-                  <span>Not delivered</span>
+            <div className="divide-y divide-rose-200/70 border border-rose-200 rounded-xl bg-rose-50/60 text-xs overflow-hidden">
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-rose-100/50">
+                <div className="flex items-center gap-2 font-semibold text-rose-800 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span className="truncate">
+                    {resolvedError ? resolvedError.title : 'Not delivered'}
+                  </span>
                 </div>
-                <span className="text-rose-600">{failedTime}</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {resolvedError?.code && (
+                    <span className="px-1.5 py-0.5 rounded bg-rose-200/70 text-rose-800 font-mono text-[10px] font-bold">
+                      #{resolvedError.code}
+                    </span>
+                  )}
+                  <span className="text-[11px] text-rose-600">{failedTime}</span>
+                </div>
               </div>
-              {error?.message && (
-                <div className="px-3.5 py-2 text-[11px] text-rose-700">
-                  {error.message}
+
+              <div className="px-3.5 py-2.5 space-y-1.5 text-[11px]">
+                <p className="text-rose-800 font-medium leading-relaxed">
+                  {resolvedError?.explanation ||
+                    error?.message ||
+                    'Meta WhatsApp Cloud API could not deliver this message.'}
+                </p>
+
+                {resolvedError?.isNonWhatsApp && contactPhone && (
+                  <p className="text-[10px] text-rose-700 font-mono">
+                    Recipient number: {contactPhone}
+                  </p>
+                )}
+
+                {resolvedError?.action && (
+                  <div className="p-2 rounded-lg bg-white/80 border border-rose-200/70 text-[11px] text-slate-700 leading-relaxed">
+                    <span className="font-semibold text-slate-800">Suggested fix: </span>
+                    {resolvedError.action}
+                  </div>
+                )}
+              </div>
+
+              {(resolvedError?.code ||
+                resolvedError?.subcode ||
+                resolvedError?.rawMessage ||
+                resolvedError?.rawDetails) && (
+                <div className="px-3.5 py-2 bg-white/60 text-[10px] font-mono text-slate-500 space-y-0.5">
+                  <div>
+                    Meta diagnostics:
+                    {resolvedError.code ? ` code=${resolvedError.code}` : ''}
+                    {resolvedError.subcode ? ` subcode=${resolvedError.subcode}` : ''}
+                    {resolvedError.rawTitle ? ` (${resolvedError.rawTitle})` : ''}
+                  </div>
+                  {(resolvedError.rawDetails || resolvedError.rawMessage) && (
+                    <div className="break-words text-slate-500">
+                      {resolvedError.rawDetails || resolvedError.rawMessage}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -176,6 +221,6 @@ export default function MessageInfoModal({
           )}
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

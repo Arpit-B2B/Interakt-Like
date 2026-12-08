@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { Menu, Smartphone } from 'lucide-react';
 import GlobalSearch from './GlobalSearch';
@@ -15,6 +15,9 @@ interface HeaderProps {
 
 export default function Header({ title, subtitle, actions, onOpenMobileMenu }: HeaderProps) {
   const { tenant } = useAuth();
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+  const logoUrl = tenant?.settings?.logo_url?.trim() || '';
+  const showLogo = Boolean(logoUrl) && failedLogoUrl !== logoUrl;
 
   return (
     <header className="min-h-[3.5rem] pt-[env(safe-area-inset-top)] bg-white border-b border-slate-200/90 px-3 sm:px-5 md:px-6 flex items-center justify-between gap-2 sm:gap-3 sticky top-0 z-20">
@@ -41,10 +44,12 @@ export default function Header({ title, subtitle, actions, onOpenMobileMenu }: H
         {/* Company Workspace Pill */}
         {tenant && (
           <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 rounded-full border border-slate-200 text-[11px] font-semibold text-slate-700">
-            {tenant.settings?.logo_url ? (
+            {showLogo ? (
               <img
-                src={tenant.settings.logo_url}
+                key={logoUrl}
+                src={logoUrl}
                 alt={tenant.name}
+                onError={() => setFailedLogoUrl(logoUrl)}
                 className="w-3.5 h-3.5 rounded-full object-cover"
               />
             ) : (

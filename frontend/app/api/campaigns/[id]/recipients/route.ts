@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
 import { query, queryOne, toIsoString } from '@/lib/server/db';
+import { resolveWhatsAppError } from '@/lib/whatsappErrors';
 
 export const dynamic = 'force-dynamic';
 
@@ -75,6 +76,11 @@ export async function GET(
       status: r.status,
       rendered_message: r.rendered_message,
       error_message: r.error_message,
+      error_info: r.error_message
+        ? resolveWhatsAppError(r.error_message)
+        : r.status === 'failed'
+          ? resolveWhatsAppError('Delivery failed by Meta WhatsApp Cloud API')
+          : null,
       sent_at: toIsoString(r.sent_at),
       delivered_at: toIsoString(r.delivered_at),
       read_at: toIsoString(r.read_at),

@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne } from '@/lib/server/db';
-import { decryptSecret } from '@/lib/server/crypto';
+import {
+  detectRuntimeWebhookEnvironment,
+  runMetaPreflightValidation,
+  runWebhookSelfCheck,
+  safeDecryptSecret,
+  type WhatsAppAccountRow,
+} from '@/lib/server/whatsappConfig';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,59 +26,99 @@ export async function POST(request: Request) {
       );
     }
 
-    const account = await queryOne<any>(
+    const body = await request.json().catch(() => ({}));
+    const account = await queryOne<WhatsAppAccountRow>(
       'SELECT * FROM whatsapp_accounts WHERE tenant_id = ? LIMIT 1',
       [user.tenant_id]
     );
 
-    const accessToken = decryptSecret(account?.encrypted_access_token);
+    const targetPhoneNumberId =
+      (typeof body?.phone_number_id === 'string' && body.phone_number_id.trim()) ||
+      String(account?.phone_number_id || '').trim();
+    const targetWabaId =
+      (typeof body?.whatsapp_business_account_id === 'string' &&
+        body.whatsapp_business_account_id.trim()) ||
+      String(account?.whatsapp_business_account_id || '').trim();
+    const targetDisplayNumber =
+      (typeof body?.display_phone_number === 'string' && body.display_phone_number.trim()) ||
+      String(account?.display_phone_number || '').trim();
 
-    if (!account || !account.phone_number_id || !accessToken) {
+    const incomingToken =
+      typeof body?.access_token === 'string' ? body.access_token.trim() : '';
+    const hasIncomingToken = Boolean(incomingToken && incomingToken !== 'sample_token');
+    const savedToken = safeDecryptSecret(account?.encrypted_access_token);
+    const resolvedToken = hasIncomingToken ? incomingToken : savedToken;
+
+    const runtimeEnv = await detectRuntimeWebhookEnvironment(request, account);
+    const verifyToken =
+      (typeof body?.webhook_verify_token === 'string' && body.webhook_verify_token.trim()) ||
+      String(account?.webhook_verify_token || '').trim() ||
+      (process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim();
+
+    if (body?.webhook_only === true) {
+      const webhookCheck = await runWebhookSelfCheck({ runtimeEnv, verifyToken });
+      const webhookOk =
+        webhookCheck.local_handshake.ok &&
+        webhookCheck.signature_check.ok &&
+        (!webhookCheck.public_handshake.checked || webhookCheck.public_handshake.ok);
+      return NextResponse.json({
+        success: webhookOk,
+        webhook_only: true,
+        message: webhookOk
+          ? 'Webhook handshake and signature verification checks passed.'
+          : 'One or more webhook readiness checks need attention.',
+        webhook_config: runtimeEnv,
+        webhook_check: webhookCheck,
+      });
+    }
+
+    if (!targetPhoneNumberId || !resolvedToken) {
       return NextResponse.json(
         {
           success: false,
-          message: 'No WhatsApp account or access token found. Please save your credentials first.',
+          message:
+            'Phone Number ID and Access Token are required to validate against Meta Cloud API.',
+          webhook_config: runtimeEnv,
         },
         { status: 400 }
       );
     }
 
-    // Ping Meta Graph API
-    const metaUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
-      account.phone_number_id
-    )}?access_token=${encodeURIComponent(accessToken)}`;
+    const [preflight, webhookCheck] = await Promise.all([
+      runMetaPreflightValidation({
+        phoneNumberId: targetPhoneNumberId,
+        wabaId: targetWabaId,
+        displayPhoneNumber: targetDisplayNumber,
+        accessToken: resolvedToken,
+        usingSavedToken: !hasIncomingToken && Boolean(savedToken),
+        expectedCallbackUrl: runtimeEnv.callback_url,
+      }),
+      body?.include_webhook_check === false
+        ? Promise.resolve(null)
+        : runWebhookSelfCheck({ runtimeEnv, verifyToken }),
+    ]);
 
-    const metaRes = await fetch(metaUrl);
-    const metaData = await metaRes.json();
-
-    if (!metaRes.ok || metaData.error) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: metaData.error?.message || 'Meta API returned an error verifying credentials.',
-          error: metaData.error,
-        },
-        { status: 400 }
-      );
-    }
-
-    return NextResponse.json({
-      success: true,
-      message: 'Successfully connected and verified with Meta WhatsApp Cloud API!',
-      data: {
-        id: metaData.id,
-        verified_name: metaData.verified_name,
-        display_phone_number: metaData.display_phone_number,
-        code_verification_status: metaData.code_verification_status,
-        quality_rating: metaData.quality_rating,
-        platform_type: metaData.platform_type,
-        webhook_configuration: metaData.webhook_configuration,
+    return NextResponse.json(
+      {
+        ...preflight,
+        is_preflight: Boolean(
+          typeof body?.phone_number_id === 'string' &&
+            body.phone_number_id.trim() &&
+            body.phone_number_id.trim() !== String(account?.phone_number_id || '').trim()
+        ),
+        webhook_config: runtimeEnv,
+        webhook_check: webhookCheck,
       },
-    });
-  } catch (error: any) {
+      { status: preflight.success ? 200 : 400 }
+    );
+  } catch (error: unknown) {
     console.error('Test Meta connection error:', error);
     return NextResponse.json(
-      { success: false, message: error.message || 'Internal server error while contacting Meta.' },
+      {
+        success: false,
+        message:
+          error instanceof Error ? error.message : 'Internal server error while contacting Meta.',
+      },
       { status: 500 }
     );
   }

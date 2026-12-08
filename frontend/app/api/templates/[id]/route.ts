@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser, isAdminUser, sanitizeTemplateForUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { submitMetaMessageTemplate } from '@/lib/server/whatsapp';
 
@@ -39,13 +39,16 @@ export async function GET(
     const parsedButtons = parseJson(template.buttons, null);
 
     return NextResponse.json({
-      data: {
-        ...template,
-        header: parsedHeader,
-        buttons: parsedButtons,
-        created_at: toIsoString(template.created_at),
-        updated_at: toIsoString(template.updated_at),
-      },
+      data: sanitizeTemplateForUser(
+        {
+          ...template,
+          header: parsedHeader,
+          buttons: parsedButtons,
+          created_at: toIsoString(template.created_at),
+          updated_at: toIsoString(template.updated_at),
+        },
+        user
+      ),
     });
   } catch (error: any) {
     console.error('Get template error:', error);
@@ -238,17 +241,20 @@ export async function PUT(
       message: submit_to_meta
         ? 'Template updated and submitted to Meta for approval'
         : 'Template updated successfully',
-      data: {
-        ...updated,
-        header: parseJson(updated.header, null),
-        buttons: parseJson(updated.buttons, null),
-        created_at: toIsoString(updated.created_at),
-        updated_at: toIsoString(updated.updated_at),
-      },
+      data: sanitizeTemplateForUser(
+        {
+          ...updated,
+          header: parseJson(updated.header, null),
+          buttons: parseJson(updated.buttons, null),
+          created_at: toIsoString(updated.created_at),
+          updated_at: toIsoString(updated.updated_at),
+        },
+        user
+      ),
       meta: submit_to_meta
         ? {
             status: 'submitted',
-            meta_id: metaTemplateId,
+            meta_id: isAdminUser(user) ? metaTemplateId : null,
             note: metaNote,
           }
         : null,

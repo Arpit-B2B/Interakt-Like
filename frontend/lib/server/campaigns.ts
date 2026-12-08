@@ -3,6 +3,7 @@ import {
   sendMetaWhatsAppMessage,
   resolveTemplateMediaHeaderParam,
 } from './whatsapp';
+import { notifyCampaignDispatchedPush } from './push';
 import {
   buildTemplateButtonSendComponents,
   extractHeaderTextVariables,
@@ -11,6 +12,7 @@ import {
   type MetaTemplateSendComponent,
 } from '@/lib/templateParams';
 import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
+import { resolveCaughtWhatsAppError, resolveWhatsAppError } from '@/lib/whatsappErrors';
 import {
   AuthenticatedUser,
   buildContactVisibilityCondition,
@@ -307,7 +309,14 @@ export async function executeCampaignDispatch(
         sentCount++;
       } else {
         // Meta API returned an error
-        const errMsg = metaResult.error || 'Meta Cloud API rejected message dispatch';
+        const resolvedErr =
+          metaResult.errorInfo ||
+          resolveWhatsAppError({
+            code: metaResult.errorCode,
+            subcode: metaResult.errorSubcode,
+            message: metaResult.error || 'Meta Cloud API rejected message dispatch',
+          });
+        const errMsg = resolvedErr.formattedMessage;
         const failNow = utcNow();
         failedCount++;
 
@@ -318,15 +327,16 @@ export async function executeCampaignDispatch(
           [user.tenant_id, campaignId, recipient.id, recipient.phone, errMsg, failNow]
         );
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(`Failed to send campaign message to ${recipient.phone}:`, err);
       const errNow = utcNow();
+      const caught = resolveCaughtWhatsAppError(err, 'Dispatch failure');
       failedCount++;
       await execute(
         `INSERT INTO campaign_recipients 
          (tenant_id, campaign_id, contact_id, phone, status, error_message, created_at)
          VALUES (?, ?, ?, ?, 'failed', ?, ?)`,
-        [user.tenant_id, campaignId, recipient.id, recipient.phone, err.message || 'Dispatch failure', errNow]
+        [user.tenant_id, campaignId, recipient.id, recipient.phone, caught.resolved.formattedMessage, errNow]
       );
     }
   }
@@ -347,6 +357,18 @@ export async function executeCampaignDispatch(
      WHERE id = ?`,
     [endStr, recipients.length, sentCount, deliveredCount, readCount, failedCount, endStr, campaignId]
   );
+
+  try {
+    await notifyCampaignDispatchedPush({
+      tenantId: user.tenant_id,
+      campaignId,
+      sentCount,
+      failedCount,
+      triggeredByUserId: user.id ?? null,
+    });
+  } catch (pushErr) {
+    console.warn('Campaign Web Push summary warning:', pushErr);
+  }
 }
 
 /**

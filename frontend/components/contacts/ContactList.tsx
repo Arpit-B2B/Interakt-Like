@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 interface Props {
   contacts: Contact[];
@@ -426,8 +427,11 @@ export default function ContactList({
 
       {/* Admin-Only Delete Confirmation Modal */}
       {canDeleteContacts && deleteTarget && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+        <ModalPortal
+          onBackdropClick={() => { if (!isDeleting) setDeleteTarget(null); }}
+          backdropClassName="bg-slate-900/50 backdrop-blur-[1px]"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden max-h-[90dvh] flex flex-col">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
@@ -484,7 +488,7 @@ export default function ContactList({
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

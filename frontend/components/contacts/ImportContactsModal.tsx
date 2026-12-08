@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { ContactGroup } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 import {
   X,
   Upload,
@@ -165,8 +166,8 @@ export default function ImportContactsModal({
     : 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+    <ModalPortal onBackdropClick={() => { if (!isExecuting) onClose(); }}>
+      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2.5">
@@ -591,6 +592,6 @@ export default function ImportContactsModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

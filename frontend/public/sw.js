@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-globals */
-const SW_VERSION = '2026-12-07-v3';
+const SW_VERSION = '2026-12-09-v4';
 const STATIC_CACHE = `bchat-static-${SW_VERSION}`;
 const IS_LOCAL_HOST =
   self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
@@ -40,10 +40,8 @@ self.addEventListener('install', (event) => {
           cache.add(new Request(url, { cache: 'reload' })).catch(() => null)
         )
       );
-      // Activate immediately only if no prior active controller exists
-      if (!self.registration.active) {
-        await self.skipWaiting();
-      }
+      // Activate updated push/notification handlers right away without forcing a page reload
+      await self.skipWaiting();
     })
   );
 });
@@ -166,45 +164,98 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  if (!event.data) return;
-
   let data = {};
-  try {
-    data = event.data.json();
-  } catch {
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        data = parsed;
+      }
+    } catch {
+      const fallbackText = typeof event.data.text === 'function' ? event.data.text() : '';
+      data = {
+        title: 'B Chat WhatsApp CRM',
+        body: fallbackText || 'New activity in your workspace',
+        url: '/inbox',
+      };
+    }
+  } else {
     data = {
       title: 'B Chat WhatsApp CRM',
-      body: event.data.text() || 'New activity in your workspace',
+      body: 'New activity in your workspace',
       url: '/inbox',
     };
   }
 
-  const title = data.title || 'New WhatsApp Message';
-  const body = data.body || 'Tap to view conversation';
-  const targetUrl = data.url || '/inbox';
-  const conversationId = data.conversationId || null;
+  const title = typeof data.title === 'string' && data.title.trim() ? data.title : 'New WhatsApp Activity';
+  const body = typeof data.body === 'string' && data.body.trim() ? data.body : 'Tap to view conversation';
+  const targetUrl = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/inbox';
+  const conversationId = data.conversationId ? Number(data.conversationId) : null;
+  const eventType = typeof data.eventType === 'string' ? data.eventType : 'message';
+  const timestamp = typeof data.timestamp === 'number' ? data.timestamp : Date.now();
+  const icon = typeof data.icon === 'string' && data.icon.startsWith('/') ? data.icon : '/icons/icon-192x192.png';
+  const badge = typeof data.badge === 'string' && data.badge.startsWith('/') ? data.badge : '/icons/icon-192x192.png';
+  const tag =
+    typeof data.tag === 'string' && data.tag.trim()
+      ? data.tag.trim()
+      : conversationId
+        ? `bchat-conv-${conversationId}-${timestamp}`
+        : `bchat-notification-${timestamp}`;
 
   const options = {
     body,
-    icon: data.icon || '/icons/icon-192x192.png',
-    badge: '/icons/icon-192x192.png',
-    tag: data.tag || (conversationId ? `bchat-conv-${conversationId}` : 'bchat-notification'),
+    icon,
+    badge,
+    tag,
     renotify: true,
+    silent: false,
+    timestamp,
     vibrate: [120, 60, 120],
     data: {
       url: targetUrl,
       conversationId,
+      eventType,
     },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification(title, options);
+
+      try {
+        const windowClients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+        for (const client of windowClients) {
+          if (client.url.startsWith(self.location.origin)) {
+            client.postMessage({
+              type: 'PUSH_RECEIVED',
+              notification: {
+                title,
+                body,
+                url: targetUrl,
+                conversationId,
+                eventType,
+                tag,
+                timestamp,
+              },
+            });
+          }
+        }
+      } catch {
+        // Ignore foreground client broadcast failures; OS notification already shown
+      }
+    })()
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const targetPath = data.url || '/inbox';
+  const targetPath = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/inbox';
   const targetUrl = new URL(targetPath, self.location.origin).href;
+  const conversationId = data.conversationId ? Number(data.conversationId) : null;
 
   event.waitUntil(
     (async () => {
@@ -213,19 +264,42 @@ self.addEventListener('notificationclick', (event) => {
         includeUncontrolled: true,
       });
 
-      for (const client of windowClients) {
-        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-          await client.focus();
-          client.postMessage({
-            type: 'PUSH_NOTIFICATION_CLICK',
-            url: targetPath,
-            conversationId: data.conversationId || null,
-          });
-          if (!client.url.includes('/inbox') && 'navigate' in client) {
-            await client.navigate(targetUrl).catch(() => {});
+      const sameOriginClients = windowClients.filter((c) => c.url.startsWith(self.location.origin));
+      const preferredClient =
+        sameOriginClients.find((c) => {
+          try {
+            return new URL(c.url).pathname.startsWith('/inbox');
+          } catch {
+            return false;
           }
-          return;
+        }) ||
+        sameOriginClients.find((c) => c.focused) ||
+        sameOriginClients[0];
+
+      if (preferredClient && 'focus' in preferredClient) {
+        try {
+          await preferredClient.focus();
+        } catch {
+          // Focus may fail in restricted mobile webview states
         }
+
+        let isInboxClient = false;
+        try {
+          isInboxClient = new URL(preferredClient.url).pathname.startsWith('/inbox');
+        } catch {
+          isInboxClient = false;
+        }
+
+        if (!isInboxClient && 'navigate' in preferredClient) {
+          await preferredClient.navigate(targetUrl).catch(() => {});
+        }
+
+        preferredClient.postMessage({
+          type: 'PUSH_NOTIFICATION_CLICK',
+          url: targetPath,
+          conversationId,
+        });
+        return;
       }
 
       if (self.clients.openWindow) {

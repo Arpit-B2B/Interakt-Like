@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { User, Team } from '@/lib/types';
-import { X, UserCheck, Users, Shield, Check, Search, ArrowRight, UserX } from 'lucide-react';
+import ModalPortal from '@/components/ui/ModalPortal';
+import { X, UserCheck, Check, Search, ArrowRight, UserX } from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
@@ -77,8 +78,8 @@ export default function AssignAgentModal({
   });
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
+    <ModalPortal onBackdropClick={onClose}>
+      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2">
@@ -192,21 +193,9 @@ export default function AssignAgentModal({
                     >
                       {u.name.charAt(0)}
                     </div>
-                    <div className="truncate">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-slate-900 truncate">{u.name}</span>
-                        {isManager && (
-                          <span className="text-[9px] font-bold px-1.5 py-0.2 bg-purple-100 text-purple-700 rounded-sm">
-                            {u.role === 'tenant_admin' ? 'Admin' : 'Line Manager'}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-slate-500 truncate flex items-center gap-1">
-                        <span>{u.email}</span>
-                        {u.team?.name && (
-                          <span className="font-semibold text-emerald-600">• {u.team.name}</span>
-                        )}
-                      </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate">{u.name}</div>
+                      <div className="text-[10px] text-slate-500 truncate">{u.email}</div>
                     </div>
                   </div>
 
@@ -238,6 +227,6 @@ export default function AssignAgentModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

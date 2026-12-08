@@ -1,6 +1,8 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, usePathname } from 'next/navigation';
+import { Bell, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/apiClient';
 import { APP_CONFIG } from '@/lib/config';
@@ -24,6 +26,16 @@ export interface PwaDeviceInfo {
 
 export type InstallOutcome = 'accepted' | 'dismissed' | 'ios_instructions' | 'unsupported';
 
+export interface ForegroundPushNotification {
+  title: string;
+  body: string;
+  url: string;
+  conversationId: number | null;
+  eventType: string;
+  tag: string;
+  timestamp: number;
+}
+
 interface PwaContextType {
   isMounted: boolean;
   isInstalled: boolean;
@@ -43,12 +55,16 @@ interface PwaContextType {
   applyUpdate: () => void;
   dismissUpdateBanner: () => void;
   isPushSupported: boolean;
+  pushSupportReason: string | null;
   pushPermission: NotificationPermission | 'unsupported';
   isPushSubscribed: boolean;
   subscribedDevices: number;
   isPushBusy: boolean;
   pushStatusMessage: string | null;
+  pushStatusIsError: boolean;
   requiresIosStandaloneForPush: boolean;
+  foregroundNotification: ForegroundPushNotification | null;
+  dismissForegroundNotification: () => void;
   enablePushNotifications: () => Promise<boolean>;
   disablePushNotifications: () => Promise<boolean>;
   sendTestPushNotification: () => Promise<{ ok: boolean; message: string }>;
@@ -56,6 +72,7 @@ interface PwaContextType {
 }
 
 const DISMISS_STORAGE_KEY = 'pwa_install_dismissed_until';
+const PUSH_OPTED_IN_USER_KEY = 'pwa_push_opted_in_user_id';
 const DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_DEVICE: PwaDeviceInfo = {
@@ -88,12 +105,16 @@ const PwaContext = createContext<PwaContextType>({
   applyUpdate: () => {},
   dismissUpdateBanner: () => {},
   isPushSupported: false,
+  pushSupportReason: null,
   pushPermission: 'unsupported',
   isPushSubscribed: false,
   subscribedDevices: 0,
   isPushBusy: false,
   pushStatusMessage: null,
+  pushStatusIsError: false,
   requiresIosStandaloneForPush: false,
+  foregroundNotification: null,
+  dismissForegroundNotification: () => {},
   enablePushNotifications: async () => false,
   disablePushNotifications: async () => false,
   sendTestPushNotification: async () => ({ ok: false, message: 'Not initialized' }),
@@ -156,8 +177,84 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return outputArray;
 }
 
+function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function subscriptionMatchesVapidKey(
+  subscription: PushSubscription,
+  serverPublicKey: string | null
+): boolean {
+  if (!serverPublicKey) return false;
+  const existingKeyBuffer = subscription.options?.applicationServerKey;
+  if (!existingKeyBuffer) return true;
+  try {
+    const existingBytes = new Uint8Array(existingKeyBuffer);
+    const expectedBytes = urlBase64ToUint8Array(serverPublicKey);
+    return uint8ArraysEqual(existingBytes, expectedBytes);
+  } catch {
+    return false;
+  }
+}
+
+async function computeEndpointHash(endpoint: string): Promise<string | null> {
+  try {
+    if (typeof window === 'undefined' || !window.crypto?.subtle) return null;
+    const digest = await window.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(endpoint)
+    );
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return null;
+  }
+}
+
+async function getActiveServiceWorkerRegistration(options?: {
+  registerIfMissing?: boolean;
+  timeoutMs?: number;
+}): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+
+  let reg = await navigator.serviceWorker.getRegistration('/');
+  if (!reg && options?.registerIfMissing) {
+    reg = await navigator.serviceWorker.register('/sw.js', {
+      scope: '/',
+      updateViaCache: 'none',
+    });
+  }
+  if (!reg) return null;
+  if (reg.active) return reg;
+
+  const timeoutMs = options?.timeoutMs ?? 8000;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const readyReg = await Promise.race<ServiceWorkerRegistration | null>([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    return readyReg?.active ? readyReg : reg.active ? reg : null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function PwaProvider({ children }: { children: React.ReactNode }) {
   const { user, tenant, token } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
 
   const [isMounted, setIsMounted] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
@@ -176,14 +273,19 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [isUpdating, setIsUpdating] = useState(false);
 
   const [isPushSupported, setIsPushSupported] = useState(false);
+  const [isSecureOrigin, setIsSecureOrigin] = useState(true);
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>('unsupported');
   const [isPushSubscribed, setIsPushSubscribed] = useState(false);
   const [subscribedDevices, setSubscribedDevices] = useState(0);
   const [isPushBusy, setIsPushBusy] = useState(false);
   const [pushStatusMessage, setPushStatusMessage] = useState<string | null>(null);
+  const [pushStatusIsError, setPushStatusIsError] = useState(false);
+  const [foregroundNotification, setForegroundNotification] =
+    useState<ForegroundPushNotification | null>(null);
 
   const userRequestedUpdateRef = useRef(false);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const appName = tenant?.name || APP_CONFIG.name || 'B Chat';
   const tenantSettings = (tenant?.settings || {}) as Record<string, unknown>;
@@ -196,12 +298,60 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     return isMounted && device.isIOS && !isInstalled;
   }, [isMounted, device.isIOS, isInstalled]);
 
+  const pushSupportReason = useMemo(() => {
+    if (!isMounted) return null;
+    if (!isSecureOrigin) {
+      return 'Web Push requires HTTPS (or localhost). Open this app over an HTTPS link.';
+    }
+    if (requiresIosStandaloneForPush) {
+      return `Install ${appName} to your iPhone/iPad Home Screen via Share -> Add to Home Screen first.`;
+    }
+    if (!isPushSupported) {
+      return `${device.browserLabel} does not support Web Push notifications.`;
+    }
+    if (pushPermission === 'denied') {
+      return `Notifications are blocked in ${device.browserLabel} site settings.`;
+    }
+    return null;
+  }, [
+    isMounted,
+    isSecureOrigin,
+    requiresIosStandaloneForPush,
+    appName,
+    isPushSupported,
+    device.browserLabel,
+    pushPermission,
+  ]);
+
+  const dismissForegroundNotification = useCallback(() => {
+    setForegroundNotification(null);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const openNotificationTarget = useCallback(
+    (url: string, conversationId: number | null) => {
+      const targetUrl = url && url.startsWith('/') ? url : '/inbox';
+      if (conversationId && pathnameRef.current?.startsWith('/inbox')) {
+        window.dispatchEvent(
+          new CustomEvent('inbox-open-conversation', { detail: { conversationId } })
+        );
+        return;
+      }
+      router.push(targetUrl);
+    },
+    [router]
+  );
+
   // Initial client detection, install prompt listeners, connectivity & SW registration
   useEffect(() => {
     setIsMounted(true);
     setDevice(detectDeviceInfo());
     setIsInstalled(checkIsStandalone());
     setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    setIsSecureOrigin(typeof window !== 'undefined' ? window.isSecureContext : true);
 
     try {
       const dismissedUntil = Number(localStorage.getItem(DISMISS_STORAGE_KEY) || '0');
@@ -252,6 +402,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('offline', handleOffline);
 
     const pushCapable =
+      window.isSecureContext &&
       'Notification' in window &&
       'serviceWorker' in navigator &&
       'PushManager' in window;
@@ -263,12 +414,14 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     let updateInterval: ReturnType<typeof setInterval> | null = null;
     let handleVisibilityChange: (() => void) | null = null;
     let handleControllerChange: (() => void) | null = null;
+    let handleSwMessage: ((event: MessageEvent) => void) | null = null;
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js', { scope: '/', updateViaCache: 'none' })
         .then((reg) => {
           setSwRegistration(reg);
+          reg.update().catch(() => {});
 
           if (reg.waiting && navigator.serviceWorker.controller) {
             setWaitingWorker(reg.waiting);
@@ -290,6 +443,9 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
           handleVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
               reg.update().catch(() => {});
+              if ('Notification' in window) {
+                setPushPermission(Notification.permission);
+              }
             }
           };
           document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -308,6 +464,38 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
         }
       };
       navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+
+      handleSwMessage = (event: MessageEvent) => {
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object') return;
+
+        if (msg.type === 'PUSH_NOTIFICATION_CLICK') {
+          const targetUrl = typeof msg.url === 'string' ? msg.url : '/inbox';
+          const convId = msg.conversationId ? Number(msg.conversationId) : null;
+          openNotificationTarget(targetUrl, convId);
+          return;
+        }
+
+        if (msg.type === 'PUSH_RECEIVED' && msg.notification) {
+          const n = msg.notification as ForegroundPushNotification;
+          setForegroundNotification({
+            title: n.title || 'New WhatsApp Activity',
+            body: n.body || 'Tap to view conversation',
+            url: n.url || '/inbox',
+            conversationId: n.conversationId ? Number(n.conversationId) : null,
+            eventType: n.eventType || 'message',
+            tag: n.tag || `fg-${Date.now()}`,
+            timestamp: n.timestamp || Date.now(),
+          });
+          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = setTimeout(() => {
+            setForegroundNotification(null);
+          }, 6000);
+
+          window.dispatchEvent(new CustomEvent('app:push-received', { detail: n }));
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
     }
 
     return () => {
@@ -317,13 +505,19 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (updateInterval) clearInterval(updateInterval);
       if (handleVisibilityChange) document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (handleControllerChange && 'serviceWorker' in navigator) {
-        navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+      if ('serviceWorker' in navigator) {
+        if (handleControllerChange) {
+          navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+        }
+        if (handleSwMessage) {
+          navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+        }
       }
     };
-  }, []);
+  }, [openNotificationTarget]);
 
   // Sync current user's Web Push subscription state once authenticated
   const refreshPushState = useCallback(async () => {
@@ -338,32 +532,93 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
+      const reg = await getActiveServiceWorkerRegistration({
+        registerIfMissing: false,
+        timeoutMs: 4000,
+      });
+      let currentSub = reg?.pushManager ? await reg.pushManager.getSubscription() : null;
+      const endpointHash = currentSub?.endpoint
+        ? await computeEndpointHash(currentSub.endpoint)
+        : null;
+
+      const queryPath = endpointHash
+        ? `/push/vapid-key?endpoint_hash=${encodeURIComponent(endpointHash)}`
+        : '/push/vapid-key';
       const serverState = await api.get<{
         supported: boolean;
         publicKey: string | null;
         subscribedDevices: number;
-      }>('/push/vapid-key');
+        currentDeviceRegistered?: boolean | null;
+      }>(queryPath);
 
       setSubscribedDevices(serverState.subscribedDevices || 0);
 
-      if (swRegistration?.pushManager) {
-        const currentSub = await swRegistration.pushManager.getSubscription();
-        setIsPushSubscribed(Boolean(currentSub));
-      } else if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration('/');
-        const currentSub = reg?.pushManager ? await reg.pushManager.getSubscription() : null;
-        setIsPushSubscribed(Boolean(currentSub));
+      if (!currentSub || !serverState.supported || !serverState.publicKey) {
+        setIsPushSubscribed(false);
+        return;
       }
+
+      if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+        setIsPushSubscribed(false);
+        return;
+      }
+
+      const keyMatches = subscriptionMatchesVapidKey(currentSub, serverState.publicKey);
+      const isRegisteredOnServer =
+        serverState.currentDeviceRegistered !== undefined &&
+        serverState.currentDeviceRegistered !== null
+          ? serverState.currentDeviceRegistered
+          : serverState.subscribedDevices > 0;
+
+      if (isRegisteredOnServer && keyMatches) {
+        setIsPushSubscribed(true);
+        return;
+      }
+
+      let optedInUserId: string | null = null;
+      try {
+        optedInUserId = localStorage.getItem(PUSH_OPTED_IN_USER_KEY);
+      } catch {
+        optedInUserId = null;
+      }
+
+      // Auto-heal when this exact logged-in user already opted in on this device
+      if (optedInUserId === String(user.id) && reg?.pushManager) {
+        try {
+          if (!keyMatches) {
+            await currentSub.unsubscribe().catch(() => {});
+            currentSub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(serverState.publicKey),
+            });
+          }
+          const json = currentSub.toJSON();
+          if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
+            await api.post('/push/subscribe', {
+              endpoint: json.endpoint,
+              keys: json.keys,
+            });
+            const rechecked = await api.get<{ subscribedDevices: number }>('/push/vapid-key');
+            setSubscribedDevices(rechecked.subscribedDevices || 1);
+            setIsPushSubscribed(true);
+            return;
+          }
+        } catch {
+          // Fall through to mark as unsubscribed if browser/server sync failed
+        }
+      }
+
+      setIsPushSubscribed(false);
     } catch {
       // Ignore transient network errors during background sync
     }
-  }, [token, user, swRegistration]);
+  }, [token, user]);
 
   useEffect(() => {
     if (isMounted) {
       refreshPushState();
     }
-  }, [isMounted, refreshPushState]);
+  }, [isMounted, refreshPushState, swRegistration]);
 
   const dismissInstallBanner = useCallback(() => {
     setBannerDismissed(true);
@@ -412,14 +667,25 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
   const enablePushNotifications = useCallback(async (): Promise<boolean> => {
     setPushStatusMessage(null);
+    setPushStatusIsError(false);
 
     if (requiresIosStandaloneForPush) {
-      setPushStatusMessage('On iPhone/iPad, tap "Install App" and add to Home Screen first to enable Push Notifications.');
+      setPushStatusIsError(true);
+      setPushStatusMessage(
+        'On iPhone/iPad, tap "Install App" and add to Home Screen first to enable Push Notifications.'
+      );
       setShowInstallModal(true);
       return false;
     }
 
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setPushStatusIsError(true);
+      setPushStatusMessage('Web Push requires an HTTPS connection (or localhost).');
+      return false;
+    }
+
     if (!isPushSupported || !('serviceWorker' in navigator)) {
+      setPushStatusIsError(true);
       setPushStatusMessage('Push notifications are not supported by this browser.');
       return false;
     }
@@ -429,19 +695,56 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       const permission = await Notification.requestPermission();
       setPushPermission(permission);
 
+      if (permission === 'denied') {
+        setPushStatusIsError(true);
+        setPushStatusMessage(
+          'Notification permission is blocked in your browser site settings. Allow notifications and try again.'
+        );
+        return false;
+      }
+
       if (permission !== 'granted') {
-        setPushStatusMessage('Notification permission was declined. Enable notifications in your browser site settings.');
+        setPushStatusIsError(true);
+        setPushStatusMessage('Notification prompt was dismissed. Click Enable and select Allow.');
         return false;
       }
 
-      const keyInfo = await api.get<{ supported: boolean; publicKey: string | null }>('/push/vapid-key');
+      const keyInfo = await api.get<{
+        supported: boolean;
+        publicKey: string | null;
+        error?: string | null;
+      }>('/push/vapid-key');
       if (!keyInfo.supported || !keyInfo.publicKey) {
-        setPushStatusMessage('Web Push is not configured on the server (missing VAPID keys).');
+        setPushStatusIsError(true);
+        setPushStatusMessage(
+          keyInfo.error || 'Web Push is not configured on the server (missing VAPID keys).'
+        );
         return false;
       }
 
-      const reg = swRegistration || (await navigator.serviceWorker.ready);
+      const reg = await getActiveServiceWorkerRegistration({
+        registerIfMissing: true,
+        timeoutMs: 8000,
+      });
+      if (!reg?.active) {
+        setPushStatusIsError(true);
+        setPushStatusMessage(
+          'Background notification worker is still starting. Refresh the page and try again.'
+        );
+        return false;
+      }
+
       let subscription = await reg.pushManager.getSubscription();
+      if (subscription) {
+        const subJson = subscription.toJSON();
+        const hasValidKeys = Boolean(subJson?.endpoint && subJson?.keys?.p256dh && subJson?.keys?.auth);
+        const matchesKey = subscriptionMatchesVapidKey(subscription, keyInfo.publicKey);
+        if (!hasValidKeys || !matchesKey) {
+          await subscription.unsubscribe().catch(() => {});
+          subscription = null;
+        }
+      }
+
       if (!subscription) {
         subscription = await reg.pushManager.subscribe({
           userVisibleOnly: true,
@@ -450,28 +753,53 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       }
 
       const json = subscription.toJSON();
+      if (!json?.endpoint || !json?.keys?.p256dh || !json?.keys?.auth) {
+        setPushStatusIsError(true);
+        setPushStatusMessage(
+          'Browser returned an incomplete push subscription. Please disable and re-enable notifications.'
+        );
+        return false;
+      }
+
       await api.post('/push/subscribe', {
         endpoint: json.endpoint,
         keys: json.keys,
       });
 
+      if (user?.id) {
+        try {
+          localStorage.setItem(PUSH_OPTED_IN_USER_KEY, String(user.id));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+
       setIsPushSubscribed(true);
       await refreshPushState();
+      setPushStatusIsError(false);
       setPushStatusMessage('Push notifications enabled for this device.');
       return true;
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Failed to enable push notifications.';
+      setPushStatusIsError(true);
       setPushStatusMessage(message);
       return false;
     } finally {
       setIsPushBusy(false);
     }
-  }, [isPushSupported, requiresIosStandaloneForPush, swRegistration, refreshPushState]);
+  }, [isPushSupported, requiresIosStandaloneForPush, refreshPushState, user?.id]);
 
   const disablePushNotifications = useCallback(async (): Promise<boolean> => {
     setPushStatusMessage(null);
+    setPushStatusIsError(false);
     setIsPushBusy(true);
     try {
+      try {
+        localStorage.removeItem(PUSH_OPTED_IN_USER_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+
       const reg =
         swRegistration ||
         ('serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration('/') : null);
@@ -487,10 +815,12 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
       setIsPushSubscribed(false);
       await refreshPushState();
+      setPushStatusIsError(false);
       setPushStatusMessage('Push notifications disabled on this device.');
       return true;
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Failed to unsubscribe device.';
+      setPushStatusIsError(true);
       setPushStatusMessage(message);
       return false;
     } finally {
@@ -500,23 +830,32 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
   const sendTestPushNotification = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
     setPushStatusMessage(null);
+    setPushStatusIsError(false);
     setIsPushBusy(true);
     try {
       const res = await api.post<{ message: string; sent: number }>('/push/test', {});
       const msg = res.message || `Sent test push to ${res.sent} device(s).`;
+      setPushStatusIsError(false);
       setPushStatusMessage(msg);
       return { ok: true, message: msg };
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Failed to send test notification.';
+      setPushStatusIsError(true);
       setPushStatusMessage(message);
       return { ok: false, message };
     } finally {
+      await refreshPushState().catch(() => {});
       setIsPushBusy(false);
     }
-  }, []);
+  }, [refreshPushState]);
 
   const clearUserPwaState = useCallback(async () => {
     try {
+      try {
+        localStorage.removeItem(PUSH_OPTED_IN_USER_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       if ('serviceWorker' in navigator) {
         const reg = swRegistration || (await navigator.serviceWorker.getRegistration('/'));
         const activeSub = reg?.pushManager ? await reg.pushManager.getSubscription() : null;
@@ -565,12 +904,16 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
         applyUpdate,
         dismissUpdateBanner,
         isPushSupported,
+        pushSupportReason,
         pushPermission,
         isPushSubscribed,
         subscribedDevices,
         isPushBusy,
         pushStatusMessage,
+        pushStatusIsError,
         requiresIosStandaloneForPush,
+        foregroundNotification,
+        dismissForegroundNotification,
         enablePushNotifications,
         disablePushNotifications,
         sendTestPushNotification,
@@ -578,6 +921,47 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      {isMounted && foregroundNotification && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 right-4 left-4 sm:left-auto sm:w-96 z-[70] bg-slate-900 text-white border border-slate-700/80 rounded-2xl shadow-2xl p-3.5 animate-in fade-in slide-in-from-top-3"
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className={`p-2 rounded-xl shrink-0 ${
+                foregroundNotification.eventType === 'failed'
+                  ? 'bg-rose-500/20 text-rose-300'
+                  : 'bg-emerald-500/20 text-emerald-300'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const target = foregroundNotification;
+                dismissForegroundNotification();
+                openNotificationTarget(target.url, target.conversationId);
+              }}
+              className="flex-1 min-w-0 text-left"
+            >
+              <p className="text-xs font-bold text-white truncate">{foregroundNotification.title}</p>
+              <p className="text-[11px] text-slate-300 mt-0.5 line-clamp-2">
+                {foregroundNotification.body}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={dismissForegroundNotification}
+              aria-label="Dismiss notification"
+              className="p-1 text-slate-400 hover:text-white rounded-lg transition shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </PwaContext.Provider>
   );
 }

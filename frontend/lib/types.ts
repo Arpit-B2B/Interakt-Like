@@ -1,3 +1,5 @@
+import type { ResolvedWhatsAppError } from './whatsappErrors';
+
 export interface User {
   id: number;
   name: string;
@@ -402,6 +404,7 @@ export interface CampaignRecipient {
   phone?: string | null;
   status: 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
   error_message?: string | null;
+  error_info?: ResolvedWhatsAppError | null;
   sent_at?: string | null;
   delivered_at?: string | null;
   read_at?: string | null;

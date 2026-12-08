@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Campaign, CampaignRecipient } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { formatTimeInAppTz } from '@/lib/dateFormat';
+import { resolveWhatsAppError } from '@/lib/whatsappErrors';
 import {
   Megaphone,
   ArrowLeft,
@@ -220,7 +221,7 @@ export default function CampaignAnalyticsView({ campaignId }: Props) {
           <div className="text-[11px] font-semibold text-rose-600 uppercase tracking-wider mt-0.5">
             Delivery Failures
           </div>
-          <div className="text-[10px] text-slate-400 mt-1">Invalid phone / opt-out</div>
+          <div className="text-[10px] text-slate-400 mt-1">Not on WhatsApp / undeliverable</div>
         </div>
       </div>
 
@@ -278,7 +279,15 @@ export default function CampaignAnalyticsView({ campaignId }: Props) {
                   </td>
                 </tr>
               ) : (
-                recipients.map((r) => (
+                recipients.map((r) => {
+                  const resolvedErr =
+                    r.error_info ||
+                    (r.error_message
+                      ? resolveWhatsAppError(r.error_message)
+                      : r.status === 'failed'
+                        ? resolveWhatsAppError('Delivery failed by Meta WhatsApp Cloud API')
+                        : null);
+                  return (
                   <tr key={r.id} className="hover:bg-slate-50/70">
                     <td className="py-2.5 px-4 font-bold text-slate-900">
                       <div>{r.contact_name}</div>
@@ -315,13 +324,32 @@ export default function CampaignAnalyticsView({ campaignId }: Props) {
                       )}
                     </td>
 
-                    <td className="py-2.5 px-4 max-w-sm">
+                    <td className="py-2.5 px-4 max-w-md">
                       <div className="truncate text-slate-600 text-[11px]" title={r.rendered_message || ''}>
                         {r.rendered_message || '-'}
                       </div>
-                      {r.error_message && (
-                        <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
-                          {r.error_message}
+                      {(r.status === 'failed' || r.error_message) && resolvedErr && (
+                        <div className="mt-1 p-2 rounded-lg bg-rose-50/90 border border-rose-200/80 text-[11px] space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold text-rose-800">
+                            <span>{resolvedErr.title}</span>
+                            {resolvedErr.code && (
+                              <span className="px-1.5 py-0.2 rounded bg-rose-100 border border-rose-200 font-mono text-[10px] text-rose-700">
+                                #{resolvedErr.code}
+                                {resolvedErr.subcode ? `:${resolvedErr.subcode}` : ''}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-rose-700 leading-snug">{resolvedErr.explanation}</div>
+                          {r.error_message &&
+                            r.error_message !== resolvedErr.formattedMessage &&
+                            r.error_message !== resolvedErr.explanation && (
+                              <div
+                                className="text-[10px] font-mono text-rose-600/90 truncate"
+                                title={r.error_message}
+                              >
+                                Raw: {r.error_message}
+                              </div>
+                            )}
                         </div>
                       )}
                     </td>
@@ -334,7 +362,8 @@ export default function CampaignAnalyticsView({ campaignId }: Props) {
                         : '-'}
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

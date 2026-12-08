@@ -67,6 +67,19 @@ export function canUserManageGroups(user: User | null | undefined): boolean {
 }
 
 /**
+ * True only for Admin roles (`System Admin`, `Super Admin`, `tenant_admin`, `super_admin`).
+ */
+export function isAdminUser(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return (
+    user.role === 'System Admin' ||
+    user.role === 'Super Admin' ||
+    user.role === 'tenant_admin' ||
+    user.role === 'super_admin'
+  );
+}
+
+/**
  * Only System Admin can enable/disable campaign access and view Admin-only usage analytics.
  */
 export function canUserManageCampaignAccess(user: User | null | undefined): boolean {

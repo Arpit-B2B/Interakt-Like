@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser, isAdminUser, sanitizeTemplateForUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { submitMetaMessageTemplate } from '@/lib/server/whatsapp';
 import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
@@ -94,15 +94,18 @@ export async function POST(
 
     return NextResponse.json({
       message: 'Template submitted to Meta Graph API for review',
-      data: {
-        ...updated,
-        header: parseJson(updated.header, null),
-        buttons: parseJson(updated.buttons, null),
-        created_at: toIsoString(updated.created_at),
-      },
+      data: sanitizeTemplateForUser(
+        {
+          ...updated,
+          header: parseJson(updated.header, null),
+          buttons: parseJson(updated.buttons, null),
+          created_at: toIsoString(updated.created_at),
+        },
+        user
+      ),
       meta: {
         status: 'submitted',
-        meta_id: realMetaId,
+        meta_id: isAdminUser(user) ? realMetaId : null,
         note: metaNote,
       },
     });

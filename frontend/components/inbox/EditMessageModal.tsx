@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Edit3, Check } from 'lucide-react';
 import { Message } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 interface Props {
   isOpen: boolean;
@@ -43,8 +44,8 @@ export default function EditMessageModal({ isOpen, onClose, message, onSave }: P
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+    <ModalPortal onBackdropClick={() => { if (!saving) onClose(); }}>
+      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2">
@@ -64,7 +65,7 @@ export default function EditMessageModal({ isOpen, onClose, message, onSave }: P
           </button>
         </div>
 
-        <div className="p-5 space-y-3">
+        <div className="p-5 space-y-3 overflow-y-auto">
           {error && (
             <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold">
               {error}
@@ -104,6 +105,6 @@ export default function EditMessageModal({ isOpen, onClose, message, onSave }: P
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

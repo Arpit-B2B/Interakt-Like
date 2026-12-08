@@ -20,11 +20,13 @@ export default function PwaSettingsCard() {
     appName,
     triggerInstall,
     isPushSupported,
+    pushSupportReason,
     pushPermission,
     isPushSubscribed,
     subscribedDevices,
     isPushBusy,
     pushStatusMessage,
+    pushStatusIsError,
     requiresIosStandaloneForPush,
     enablePushNotifications,
     disablePushNotifications,
@@ -45,7 +47,7 @@ export default function PwaSettingsCard() {
           <div>
             <h3 className="font-bold text-slate-900 text-sm">Mobile App & Push Notifications</h3>
             <p className="text-xs text-slate-500">
-              Install {appName} directly on your device and receive instant alerts for new WhatsApp chats.
+              Install {appName} directly on your device and receive instant alerts when WhatsApp messages are sent or received.
             </p>
           </div>
         </div>
@@ -103,13 +105,13 @@ export default function PwaSettingsCard() {
                   : 'bg-slate-200 text-slate-600'
               }`}
             >
-              {isPushSubscribed ? 'Enabled on this device' : 'Not enabled'}
+              {isPushSubscribed ? 'Enabled on this device' : 'Not enabled on this device'}
             </span>
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
             {isPushSupported
-              ? `Active subscribed devices on your account: ${subscribedDevices}`
-              : `${device.browserLabel} does not support Web Push notifications.`}
+              ? `Active subscribed devices on your account: ${subscribedDevices} (covers incoming replies, sent messages, delivery failures & campaigns)`
+              : pushSupportReason || `${device.browserLabel} does not support Web Push notifications.`}
           </p>
         </div>
 
@@ -125,7 +127,7 @@ export default function PwaSettingsCard() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-60 touch-manipulation"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    Test Notification
+                    {isPushBusy ? 'Sending...' : 'Test Notification'}
                   </button>
                   <button
                     type="button"
@@ -154,7 +156,13 @@ export default function PwaSettingsCard() {
       </div>
 
       {pushStatusMessage && (
-        <p className="text-xs text-slate-600 bg-slate-100/80 border border-slate-200 rounded-xl px-3.5 py-2.5">
+        <p
+          className={`text-xs rounded-xl px-3.5 py-2.5 border ${
+            pushStatusIsError
+              ? 'text-rose-700 bg-rose-50 border-rose-200'
+              : 'text-slate-600 bg-slate-100/80 border-slate-200'
+          }`}
+        >
           {pushStatusMessage}
         </p>
       )}

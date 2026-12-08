@@ -5,6 +5,7 @@ import { User, Team, Role, PermissionItem } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
 import { isScopedDepartmentUser, canUserManageCampaignAccess } from '@/lib/department';
+import ModalPortal from '@/components/ui/ModalPortal';
 import {
   UserPlus,
   Shield,
@@ -523,11 +524,25 @@ export default function TeamList({ members, onRefresh }: Props) {
                       <div className="w-10 h-10 rounded-full bg-slate-800 text-white font-bold flex items-center justify-center text-xs border border-slate-700 shrink-0">
                         {m.name.charAt(0)}
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-slate-900 text-xs">{m.name}</span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 text-xs truncate">{m.name}</div>
+
+                        <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-1 flex-wrap">
+                          <span className="flex items-center gap-1">
+                            <Mail className="w-3 h-3 text-slate-400" />
+                            <span>{m.email}</span>
+                          </span>
+                          {m.phone && (
+                            <span className="flex items-center gap-1 font-mono">
+                              <Phone className="w-3 h-3 text-slate-400" />
+                              <span>{m.phone}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                           <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border capitalize ${
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize ${
                               m.role.toLowerCase().includes('admin')
                                 ? 'bg-purple-100 text-purple-800 border-purple-200'
                                 : m.role.toLowerCase().includes('operations')
@@ -541,42 +556,27 @@ export default function TeamList({ members, onRefresh }: Props) {
                                 : 'bg-slate-100 text-slate-800 border-slate-200'
                             }`}
                           >
-                            {m.role.replace('_', ' ')}
+                            Role: {m.role.replace('_', ' ')}
                           </span>
 
-                          {/* Team Leader Crown Badge */}
                           {isLeader && (
                             <span
                               title={`Leads: ${m.led_teams!.map((t) => t.name).join(', ')}`}
-                              className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200"
+                              className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200"
                             >
                               <Crown className="w-3 h-3 text-amber-600" />
                               <span>Team Leader</span>
                             </span>
                           )}
 
-                          {/* Assigned Department Badge */}
                           {m.team ? (
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                               <Building2 className="w-3 h-3 text-slate-500" />
-                              <span>{m.team.name}</span>
+                              <span>Dept: {m.team.name}</span>
                             </span>
                           ) : (
                             <span className="text-[10px] text-slate-400 font-medium italic">
                               No Department
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-1 flex-wrap">
-                          <span className="flex items-center gap-1">
-                            <Mail className="w-3 h-3 text-slate-400" />
-                            <span>{m.email}</span>
-                          </span>
-                          {m.phone && (
-                            <span className="flex items-center gap-1 font-mono">
-                              <Phone className="w-3 h-3 text-slate-400" />
-                              <span>{m.phone}</span>
                             </span>
                           )}
                         </div>
@@ -848,8 +848,8 @@ export default function TeamList({ members, onRefresh }: Props) {
 
       {/* MODAL 1: Add Team Member & Configure Role */}
       {canManage && showMemberModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 my-8 space-y-4">
+        <ModalPortal onBackdropClick={() => setShowMemberModal(false)}>
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90dvh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="font-bold text-base text-slate-900">Add Team Member & Assign Role</h3>
@@ -1226,13 +1226,13 @@ export default function TeamList({ members, onRefresh }: Props) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* MODAL 3: Edit Team Member */}
       {canManage && showEditMemberModal && editingMember && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 my-8 space-y-4">
+        <ModalPortal onBackdropClick={() => setShowEditMemberModal(false)}>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90dvh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="font-bold text-base text-slate-900">Edit Team Member</h3>
@@ -1399,13 +1399,13 @@ export default function TeamList({ members, onRefresh }: Props) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* MODAL 2: Create / Edit Team */}
       {canManage && showTeamModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
+        <ModalPortal onBackdropClick={() => setShowTeamModal(false)}>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90dvh] overflow-y-auto">
             <h3 className="font-bold text-base text-slate-900 mb-1">
               {editingTeam ? 'Edit Department / Team' : 'Create New Department'}
             </h3>
@@ -1449,7 +1449,7 @@ export default function TeamList({ members, onRefresh }: Props) {
                   <option value="">No Team Leader (Unassigned)</option>
                   {members.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.name} ({m.role.replace('_', ' ')}) - {m.email}
+                      {m.name} - {m.email}
                     </option>
                   ))}
                 </select>
@@ -1476,19 +1476,16 @@ export default function TeamList({ members, onRefresh }: Props) {
                             isSelected ? 'bg-blue-50/70 font-semibold text-blue-900' : 'hover:bg-white text-slate-700'
                           }`}
                         >
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
                             <input
                               type="checkbox"
                               checked={isSelected}
                               onChange={() => toggleMemberSelection(m.id)}
                               className="rounded text-blue-600 focus:ring-blue-500"
                             />
-                            <span>{m.name}</span>
-                            <span className="text-[10px] text-slate-400">({m.email})</span>
+                            <span className="truncate">{m.name}</span>
+                            <span className="text-[10px] text-slate-400 truncate">({m.email})</span>
                           </div>
-                          <span className="text-[10px] text-slate-500 capitalize">
-                            {m.role.replace('_', ' ')}
-                          </span>
                         </label>
                       );
                     })
@@ -1514,7 +1511,7 @@ export default function TeamList({ members, onRefresh }: Props) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

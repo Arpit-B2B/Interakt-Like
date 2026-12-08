@@ -5,6 +5,7 @@ import { api } from '@/lib/apiClient';
 import { User } from '@/lib/types';
 import { AlertTriangle, UserCheck, MessageSquare, ArrowRight, X, Loader2, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 interface Props {
   isOpen: boolean;
@@ -125,8 +126,8 @@ export default function CreateContactModal({ isOpen, onClose, onSuccess, assigna
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+    <ModalPortal onBackdropClick={() => { if (!isSubmitting) handleClose(); }}>
+      <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-start justify-between pb-2">
           <div>
             <h3 className="font-bold text-base text-slate-900">Add New Contact</h3>
@@ -319,7 +320,7 @@ export default function CreateContactModal({ isOpen, onClose, onSuccess, assigna
                 <option value="">Assign to me (Creator)</option>
                 {assignableUsers.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.name} ({u.team?.name || u.role})
+                    {u.name}
                   </option>
                 ))}
               </select>
@@ -344,6 +345,6 @@ export default function CreateContactModal({ isOpen, onClose, onSuccess, assigna
           </div>
         </form>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

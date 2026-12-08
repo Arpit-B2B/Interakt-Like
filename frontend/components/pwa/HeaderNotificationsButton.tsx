@@ -22,10 +22,13 @@ export default function HeaderNotificationsButton() {
     appName,
     triggerInstall,
     isPushSupported,
+    pushSupportReason,
+    pushPermission,
     isPushSubscribed,
     subscribedDevices,
     isPushBusy,
     pushStatusMessage,
+    pushStatusIsError,
     requiresIosStandaloneForPush,
     enablePushNotifications,
     disablePushNotifications,
@@ -108,7 +111,11 @@ export default function HeaderNotificationsButton() {
                     : 'bg-slate-100 text-slate-600'
                 }`}
               >
-                {isPushSubscribed ? `Active (${subscribedDevices})` : 'Off'}
+                {isPushSubscribed
+                  ? `Active (${subscribedDevices})`
+                  : subscribedDevices > 0
+                    ? `Off here (${subscribedDevices} other)`
+                    : 'Off'}
               </span>
             </div>
 
@@ -118,47 +125,60 @@ export default function HeaderNotificationsButton() {
               </p>
             ) : !isPushSupported ? (
               <p className="text-[11px] text-slate-500">
-                Push notifications are not supported on this browser.
+                {pushSupportReason || 'Push notifications are not supported on this browser.'}
               </p>
             ) : (
-              <div className="flex items-center gap-2">
-                {isPushSubscribed ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isPushBusy}
-                      onClick={() => sendTestPushNotification()}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition disabled:opacity-60 touch-manipulation"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      Test Alert
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isPushBusy}
-                      onClick={() => disablePushNotifications()}
-                      className="inline-flex items-center justify-center gap-1 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition disabled:opacity-60 touch-manipulation"
-                    >
-                      <BellOff className="w-3.5 h-3.5" />
-                      Off
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isPushBusy}
-                    onClick={() => enablePushNotifications()}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition disabled:opacity-60 touch-manipulation"
-                  >
-                    <Bell className="w-3.5 h-3.5" />
-                    {isPushBusy ? 'Enabling...' : 'Enable Push Alerts'}
-                  </button>
+              <>
+                {pushPermission === 'denied' && (
+                  <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2">
+                    Notifications are blocked in {device.browserLabel} site settings.
+                  </p>
                 )}
-              </div>
+                <div className="flex items-center gap-2">
+                  {isPushSubscribed ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isPushBusy}
+                        onClick={() => sendTestPushNotification()}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition disabled:opacity-60 touch-manipulation"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {isPushBusy ? 'Sending...' : 'Test Alert'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isPushBusy}
+                        onClick={() => disablePushNotifications()}
+                        className="inline-flex items-center justify-center gap-1 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition disabled:opacity-60 touch-manipulation"
+                      >
+                        <BellOff className="w-3.5 h-3.5" />
+                        Off
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isPushBusy}
+                      onClick={() => enablePushNotifications()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition disabled:opacity-60 touch-manipulation"
+                    >
+                      <Bell className="w-3.5 h-3.5" />
+                      {isPushBusy ? 'Enabling...' : 'Enable Push Alerts'}
+                    </button>
+                  )}
+                </div>
+              </>
             )}
 
             {pushStatusMessage && (
-              <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+              <p
+                className={`text-[11px] rounded-lg px-2.5 py-1.5 border ${
+                  pushStatusIsError
+                    ? 'text-rose-700 bg-rose-50 border-rose-200'
+                    : 'text-slate-600 bg-slate-50 border-slate-200'
+                }`}
+              >
                 {pushStatusMessage}
               </p>
             )}

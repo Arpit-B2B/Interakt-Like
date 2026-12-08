@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { ContactGroup, Contact } from '@/lib/types';
-import { X, Search, Check, UserPlus, UserMinus, Users, Building2, Phone } from 'lucide-react';
+import ModalPortal from '@/components/ui/ModalPortal';
+import { X, Search, Check, Users, Building2 } from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
@@ -111,8 +112,8 @@ export default function ManageGroupMembersModal({
   const removedCount = Array.from(initialMemberIds).filter((id) => !memberContactIds.has(id)).length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
+    <ModalPortal onBackdropClick={() => { if (!saving) onClose(); }}>
+      <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2.5">
@@ -252,6 +253,6 @@ export default function ManageGroupMembersModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

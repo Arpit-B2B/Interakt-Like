@@ -90,6 +90,22 @@ export class MediaUploadValidationError extends Error {
   }
 }
 
+export function getPublicRoot(): string {
+  const direct = path.resolve(process.cwd(), 'public');
+  if (fs.existsSync(direct)) {
+    return direct;
+  }
+  const nestedFrontend = path.resolve(process.cwd(), 'frontend', 'public');
+  if (fs.existsSync(nestedFrontend)) {
+    return nestedFrontend;
+  }
+  return direct;
+}
+
+export function getPublicStorageRoot(): string {
+  return path.join(getPublicRoot(), 'storage');
+}
+
 export interface ProcessedMediaResult {
   file_name: string;
   file_path: string;
@@ -109,18 +125,20 @@ export async function processAndSaveUploadedMedia({
   folder,
   expectedType,
   allowAudio = false,
+  fileNameOverride,
 }: {
-  file: File;
+  file: File | (Blob & { name?: string });
   tenantId: number;
   folder: 'campaigns' | 'attachments' | 'logos';
   expectedType?: string | null;
   allowAudio?: boolean;
+  fileNameOverride?: string;
 }): Promise<ProcessedMediaResult> {
   if (!file || file.size === 0) {
     throw new MediaUploadValidationError('Please choose a file to upload.', 422);
   }
 
-  const origName = file.name || 'attachment';
+  const origName = fileNameOverride || ('name' in file && file.name ? file.name : 'attachment');
   const mime = file.type || 'application/octet-stream';
   const detectedType = inferMediaType(mime, origName, allowAudio);
 
@@ -150,7 +168,7 @@ export async function processAndSaveUploadedMedia({
   const year = now.getUTCFullYear();
   const month = String(now.getUTCMonth() + 1).padStart(2, '0');
   const relDir = path.join('storage', folder, String(tenantId), String(year), month);
-  const publicDir = path.join(process.cwd(), 'public', relDir);
+  const publicDir = path.join(getPublicRoot(), relDir);
 
   await fs.promises.mkdir(publicDir, { recursive: true });
 
@@ -227,8 +245,9 @@ export async function processAndSaveUploadedMedia({
           finalMime = 'video/mp4';
           finalSize = stat.size;
           notice = `Automatically optimized video (${check.reason}) to WhatsApp-ready H.264 Baseline MP4 (${(finalSize / (1024 * 1024)).toFixed(2)} MB).`;
-        } catch (transcodeErr: any) {
-          console.warn('Video auto-transcode failed:', transcodeErr?.message);
+        } catch (transcodeErr: unknown) {
+          const msg = transcodeErr instanceof Error ? transcodeErr.message : String(transcodeErr || '');
+          console.warn('Video auto-transcode failed:', msg);
           await fs.promises.unlink(convertedFullPath).catch(() => {});
           warning = `Could not auto-convert video (${check.reason}). Meta WhatsApp Cloud API may reject it with #131053 unless encoded as H.264 Baseline/Main MP4 (<=1080p, max 16 MB).`;
         }

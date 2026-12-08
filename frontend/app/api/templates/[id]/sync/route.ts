@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser, sanitizeTemplateForUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
@@ -88,12 +88,15 @@ export async function POST(
 
     return NextResponse.json({
       message: 'Template status synchronized with Meta Graph API.',
-      data: {
-        ...updated,
-        header: parseJson(updated.header, null),
-        buttons: parseJson(updated.buttons, null),
-        created_at: toIsoString(updated.created_at),
-      },
+      data: sanitizeTemplateForUser(
+        {
+          ...updated,
+          header: parseJson(updated.header, null),
+          buttons: parseJson(updated.buttons, null),
+          created_at: toIsoString(updated.created_at),
+        },
+        user
+      ),
     });
   } catch (error: any) {
     console.error('Sync template error:', error);

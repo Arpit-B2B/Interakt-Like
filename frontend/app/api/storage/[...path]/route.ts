@@ -2,34 +2,119 @@ import fs from 'fs';
 import path from 'path';
 import { NextRequest, NextResponse } from 'next/server';
 import { inferMediaMimeType } from '@/lib/server/whatsapp';
+import { getPublicStorageRoot } from '@/lib/server/media';
 
 export const dynamic = 'force-dynamic';
 
-const STORAGE_ROOT = path.resolve(process.cwd(), 'public', 'storage');
+function isUnsafeSegment(seg: string): boolean {
+  return (
+    !seg ||
+    seg === '.' ||
+    seg === '..' ||
+    seg.includes('/') ||
+    seg.includes('\\') ||
+    seg.includes('\0')
+  );
+}
 
-function resolveSafeStoragePath(segments: string[] | undefined): string | null {
+function resolveSafeStoragePath(segments: string[] | undefined): {
+  filePath: string;
+  decodedSegments: string[];
+} | null {
   if (!Array.isArray(segments) || segments.length === 0) {
     return null;
   }
 
-  for (const seg of segments) {
-    if (
-      !seg ||
-      seg === '.' ||
-      seg === '..' ||
-      seg.includes('/') ||
-      seg.includes('\\') ||
-      seg.includes('\0')
-    ) {
+  const decodedSegments: string[] = [];
+  for (const rawSeg of segments) {
+    if (isUnsafeSegment(rawSeg)) {
       return null;
     }
+    let decoded = rawSeg;
+    try {
+      decoded = decodeURIComponent(rawSeg);
+    } catch {
+      return null;
+    }
+    if (isUnsafeSegment(decoded)) {
+      return null;
+    }
+    decodedSegments.push(decoded);
   }
 
-  const resolved = path.resolve(STORAGE_ROOT, ...segments);
-  if (!resolved.startsWith(STORAGE_ROOT + path.sep)) {
+  const storageRoot = path.resolve(getPublicStorageRoot());
+  const resolved = path.resolve(storageRoot, ...decodedSegments);
+  if (!resolved.startsWith(storageRoot + path.sep)) {
     return null;
   }
-  return resolved;
+  return { filePath: resolved, decodedSegments };
+}
+
+function buildStorageHeaders(
+  request: NextRequest,
+  filePath: string,
+  stat: fs.Stats,
+  decodedSegments: string[]
+): { baseHeaders: Record<string, string>; etag: string; isNoStore: boolean } {
+  const mimeType = inferMediaMimeType(filePath);
+  const etag = `"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
+  const lastModified = stat.mtime.toUTCString();
+  const isLogoAsset = decodedSegments[0] === 'logos';
+  const hasVersionParam = request.nextUrl.searchParams.has('v');
+  const isNoStore = isLogoAsset && !hasVersionParam;
+
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': mimeType,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': isNoStore
+      ? 'no-store, no-cache, must-revalidate'
+      : 'public, max-age=0, must-revalidate',
+    ETag: etag,
+    'Last-Modified': lastModified,
+    'X-Content-Type-Options': 'nosniff',
+  };
+
+  return { baseHeaders, etag, isNoStore };
+}
+
+export async function HEAD(
+  request: NextRequest,
+  { params }: { params: { path?: string[] } }
+) {
+  try {
+    const resolved = resolveSafeStoragePath(params.path);
+    if (!resolved) {
+      return new NextResponse(null, { status: 400 });
+    }
+
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(resolved.filePath);
+    } catch {
+      return new NextResponse(null, { status: 404 });
+    }
+
+    if (!stat.isFile()) {
+      return new NextResponse(null, { status: 404 });
+    }
+
+    const { baseHeaders } = buildStorageHeaders(
+      request,
+      resolved.filePath,
+      stat,
+      resolved.decodedSegments
+    );
+
+    return new NextResponse(null, {
+      status: 200,
+      headers: {
+        ...baseHeaders,
+        'Content-Length': String(stat.size),
+      },
+    });
+  } catch {
+    return new NextResponse(null, { status: 500 });
+  }
 }
 
 export async function GET(
@@ -37,10 +122,12 @@ export async function GET(
   { params }: { params: { path?: string[] } }
 ) {
   try {
-    const filePath = resolveSafeStoragePath(params.path);
-    if (!filePath) {
+    const resolved = resolveSafeStoragePath(params.path);
+    if (!resolved) {
       return NextResponse.json({ message: 'Invalid storage path.' }, { status: 400 });
     }
+
+    const { filePath, decodedSegments } = resolved;
 
     let stat: fs.Stats;
     try {
@@ -53,14 +140,13 @@ export async function GET(
       return NextResponse.json({ message: 'File not found.' }, { status: 404 });
     }
 
-    const mimeType = inferMediaMimeType(filePath);
     const totalSize = stat.size;
-    const baseHeaders: Record<string, string> = {
-      'Content-Type': mimeType,
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'public, max-age=86400',
-      'X-Content-Type-Options': 'nosniff',
-    };
+    const { baseHeaders, etag, isNoStore } = buildStorageHeaders(
+      request,
+      filePath,
+      stat,
+      decodedSegments
+    );
 
     const rangeHeader = request.headers.get('range');
     if (rangeHeader && rangeHeader.startsWith('bytes=')) {
@@ -97,6 +183,20 @@ export async function GET(
           'Content-Range': `bytes ${start}-${end}/${totalSize}`,
           'Content-Length': String(chunkSize),
         },
+      });
+    }
+
+    const ifNoneMatch = request.headers.get('if-none-match');
+    if (
+      !isNoStore &&
+      ifNoneMatch &&
+      ifNoneMatch
+        .split(',')
+        .some((tag) => tag.trim() === '*' || tag.trim().replace(/^W\//i, '') === etag)
+    ) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: baseHeaders,
       });
     }
 

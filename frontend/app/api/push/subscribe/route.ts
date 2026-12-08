@@ -4,6 +4,16 @@ import { savePushSubscription, removePushSubscription } from '@/lib/server/push'
 
 export const dynamic = 'force-dynamic';
 
+function isValidHttpsUrl(raw: string): boolean {
+  if (!raw || !raw.startsWith('https://')) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const authOrResponse = await requireAuth(request);
@@ -17,9 +27,9 @@ export async function POST(request: Request) {
     const p256dh = typeof body?.keys?.p256dh === 'string' ? body.keys.p256dh.trim() : '';
     const auth = typeof body?.keys?.auth === 'string' ? body.keys.auth.trim() : '';
 
-    if (!endpoint || !p256dh || !auth || !endpoint.startsWith('https://')) {
+    if (!isValidHttpsUrl(endpoint) || p256dh.length < 20 || auth.length < 10) {
       return NextResponse.json(
-        { message: 'Valid push subscription endpoint and keys are required.' },
+        { message: 'Valid HTTPS push subscription endpoint and encryption keys are required.' },
         { status: 422 }
       );
     }
@@ -50,7 +60,11 @@ export async function DELETE(request: Request) {
 
     const { user } = authOrResponse;
     const body = await request.json().catch(() => ({}));
-    const endpoint = typeof body?.endpoint === 'string' ? body.endpoint.trim() : null;
+    const urlEndpoint = new URL(request.url).searchParams.get('endpoint');
+    const endpoint =
+      typeof body?.endpoint === 'string' && body.endpoint.trim()
+        ? body.endpoint.trim()
+        : urlEndpoint?.trim() || null;
 
     await removePushSubscription({
       tenantId: user.tenant_id,

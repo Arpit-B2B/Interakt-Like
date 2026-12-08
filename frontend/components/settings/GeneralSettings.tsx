@@ -3,16 +3,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
+import { Tenant } from '@/lib/types';
 import { APP_TIMEZONE, APP_TIMEZONE_LABEL } from '@/lib/timezone';
 import {
   Building2,
   Image as ImageIcon,
-  DollarSign,
   Globe,
   Mail,
   Phone,
   Clock,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
   Shield,
@@ -21,7 +20,7 @@ import {
 } from 'lucide-react';
 
 export default function GeneralSettings() {
-  const { tenant, refreshProfile } = useAuth();
+  const { tenant, refreshProfile, updateTenant } = useAuth();
 
   const [companyName, setCompanyName] = useState('');
   const [industry, setIndustry] = useState('');
@@ -46,6 +45,7 @@ export default function GeneralSettings() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isRemovingLogo, setIsRemovingLogo] = useState(false);
   const [logoPreviewError, setLogoPreviewError] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -128,35 +128,79 @@ export default function GeneralSettings() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await api.postFormData<{ logo_url: string; message?: string }>(
-        '/tenant/logo',
-        formData
-      );
+      const res = await api.postFormData<{
+        logo_url: string;
+        message?: string;
+        tenant?: Tenant;
+      }>('/tenant/logo', formData);
       if (res?.logo_url) {
         setLogoUrl(res.logo_url);
         setLogoPreviewError(false);
+      }
+      if (res?.tenant) {
+        updateTenant(res.tenant);
+      } else if (res?.logo_url) {
+        updateTenant((prev) =>
+          prev
+            ? { ...prev, settings: { ...(prev.settings || {}), logo_url: res.logo_url } }
+            : prev
+        );
       }
       setMessage({
         type: 'success',
         text: res?.message || 'Company logo uploaded and applied successfully!',
       });
       await refreshProfile();
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Failed to upload company logo.' });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload company logo.';
+      setMessage({ type: 'error', text: msg });
     } finally {
       setIsUploadingLogo(false);
     }
   };
 
+  const handleRemoveLogo = async () => {
+    if (isUploadingLogo || isRemovingLogo) return;
+    setIsRemovingLogo(true);
+    setMessage(null);
+    try {
+      const res = await api.delete<{
+        logo_url: null;
+        message?: string;
+        tenant?: Tenant;
+      }>('/tenant/logo');
+      setLogoUrl('');
+      setLogoPreviewError(false);
+      if (res?.tenant) {
+        updateTenant(res.tenant);
+      } else {
+        updateTenant((prev) =>
+          prev ? { ...prev, settings: { ...(prev.settings || {}), logo_url: null } } : prev
+        );
+      }
+      setMessage({
+        type: 'success',
+        text: res?.message || 'Company logo removed successfully.',
+      });
+      await refreshProfile();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to remove company logo.';
+      setMessage({ type: 'error', text: msg });
+    } finally {
+      setIsRemovingLogo(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingLogo || isRemovingLogo) return;
     setIsSaving(true);
     setMessage(null);
     try {
-      await api.put('/tenant/settings', {
+      const res = await api.put<{ message?: string; tenant?: Tenant }>('/tenant/settings', {
         name: companyName,
         industry,
-        logo_url: logoUrl || null,
+        logo_url: logoUrl.trim() || null,
         currency,
         timezone,
         support_email: supportEmail || null,
@@ -170,10 +214,17 @@ export default function GeneralSettings() {
         allow_phone_search: allowPhoneSearch,
       });
 
+      if (res?.tenant) {
+        updateTenant(res.tenant);
+        setLogoUrl(res.tenant.settings?.logo_url || '');
+        setLogoPreviewError(false);
+      }
+
       setMessage({ type: 'success', text: 'Workspace & branding settings saved successfully!' });
       await refreshProfile();
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.message || 'Failed to update settings.' });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update settings.';
+      setMessage({ type: 'error', text: msg });
     } finally {
       setIsSaving(false);
     }
@@ -255,9 +306,10 @@ export default function GeneralSettings() {
             </label>
             <div className="flex items-start sm:items-center gap-4">
               <div className="w-14 h-14 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0 shadow-sm">
-                {logoUrl && !logoPreviewError ? (
+                {logoUrl.trim() && !logoPreviewError ? (
                   <img
-                    src={logoUrl}
+                    key={logoUrl.trim()}
+                    src={logoUrl.trim()}
                     alt="Logo Preview"
                     onError={() => setLogoPreviewError(true)}
                     className="w-full h-full object-cover"
@@ -287,7 +339,7 @@ export default function GeneralSettings() {
                   />
                   <button
                     type="button"
-                    disabled={isUploadingLogo}
+                    disabled={isUploadingLogo || isRemovingLogo}
                     onClick={() => logoInputRef.current?.click()}
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition shrink-0 disabled:opacity-60"
                   >
@@ -319,22 +371,30 @@ export default function GeneralSettings() {
                       {p.label}
                     </button>
                   ))}
-                  {logoUrl && (
+                  {(logoUrl.trim() || tenant?.settings?.logo_url) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setLogoUrl('');
-                        setLogoPreviewError(false);
-                      }}
-                      className="text-[10px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold"
+                      disabled={isUploadingLogo || isRemovingLogo}
+                      onClick={handleRemoveLogo}
+                      className="text-[10px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold disabled:opacity-60"
                     >
-                      Remove
+                      {isRemovingLogo ? 'Removing...' : 'Remove'}
                     </button>
                   )}
                   <span className="text-[10px] text-slate-400">
                     PNG, JPG, WEBP up to 5 MB
                   </span>
                 </div>
+                {logoPreviewError && logoUrl.trim() && (
+                  <p className="text-[11px] text-amber-700 font-medium">
+                    Preview failed to load from this URL. Upload an image file or enter a valid image URL.
+                  </p>
+                )}
+                {logoUrl.trim() !== (tenant?.settings?.logo_url || '').trim() && (
+                  <p className="text-[11px] text-emerald-700 font-medium">
+                    Logo URL edited — click &ldquo;Save General Settings&rdquo; below to apply.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -585,8 +645,8 @@ export default function GeneralSettings() {
       <div className="flex justify-end pt-2">
         <button
           type="submit"
-          disabled={isSaving}
-          className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-sm"
+          disabled={isSaving || isUploadingLogo || isRemovingLogo}
+          className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-60"
         >
           {isSaving ? 'Saving Changes...' : 'Save General Settings'}
         </button>

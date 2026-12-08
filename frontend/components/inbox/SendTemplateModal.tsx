@@ -5,7 +5,12 @@ import { api } from '@/lib/apiClient';
 import { WhatsAppTemplate } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
 import { isScopedDepartmentUser } from '@/lib/department';
+import ModalPortal from '@/components/ui/ModalPortal';
 import { META_MEDIA_GUIDELINES, MetaMediaType } from '@/lib/metaMediaGuidelines';
+import {
+  resolveCaughtWhatsAppError,
+  type ResolvedWhatsAppError,
+} from '@/lib/whatsappErrors';
 import {
   buildTemplateButtonSendComponents,
   extractDynamicButtonSlots,
@@ -53,9 +58,16 @@ interface Props {
     }
   ) => Promise<void>;
   contactName?: string;
+  contactPhone?: string;
 }
 
-export default function SendTemplateModal({ isOpen, onClose, onSend, contactName = 'Customer' }: Props) {
+export default function SendTemplateModal({
+  isOpen,
+  onClose,
+  onSend,
+  contactName = 'Customer',
+  contactPhone,
+}: Props) {
   const { user } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
@@ -66,6 +78,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sendErrorInfo, setSendErrorInfo] = useState<ResolvedWhatsAppError | null>(null);
 
   // Header media state (IMAGE / VIDEO / DOCUMENT)
   const [mediaHeader, setMediaHeader] = useState<TemplateMediaHeaderSelection | null>(null);
@@ -79,6 +92,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
 
   useEffect(() => {
     if (isOpen) {
+      setSendErrorInfo(null);
       loadTemplates();
     }
   }, [isOpen]);
@@ -86,6 +100,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   const loadTemplates = async () => {
     setLoading(true);
     setError(null);
+    setSendErrorInfo(null);
     try {
       const res = await api.get('/templates');
       const list: WhatsAppTemplate[] = Array.isArray(res) ? res : res.data || [];
@@ -113,6 +128,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
   const selectTemplate = (tpl: WhatsAppTemplate) => {
     setSelectedTemplate(tpl);
     setError(null);
+    setSendErrorInfo(null);
     setMediaHeader(null);
     setMediaError(null);
     setMediaWarning(null);
@@ -247,6 +263,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
 
     setSending(true);
     setError(null);
+    setSendErrorInfo(null);
     try {
       const components: any[] = [];
       const varKeys = Object.keys(variables).sort((a, b) => Number(a) - Number(b));
@@ -309,16 +326,18 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
         mediaHeader: resolvedMediaHeader,
       });
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'Failed to send template message');
+    } catch (err: unknown) {
+      const caught = resolveCaughtWhatsAppError(err, 'Failed to send template message');
+      setSendErrorInfo(caught.isWhatsAppError ? caught.resolved : null);
+      setError(caught.message);
     } finally {
       setSending(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+    <ModalPortal onBackdropClick={onClose}>
+      <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
         <input
           ref={mediaFileInputRef}
           type="file"
@@ -328,7 +347,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
         />
 
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 shrink-0">
           <div className="flex items-center gap-2">
             <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
               <FileCode className="w-4 h-4" />
@@ -348,11 +367,55 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
           </button>
         </div>
 
-        {error && (
-          <div className="mx-4 mt-3 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-start gap-2 font-medium">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
+        {sendErrorInfo ? (
+          <div className="mx-4 mt-3 p-3.5 bg-rose-50 border border-rose-300 text-rose-800 text-xs rounded-xl flex items-start justify-between gap-2.5 shadow-2xs shrink-0">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 font-bold text-rose-900">
+                  <span>{sendErrorInfo.title}</span>
+                  {sendErrorInfo.code && (
+                    <span className="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-200 font-mono text-[10px] text-rose-700">
+                      #{sendErrorInfo.code}
+                      {sendErrorInfo.subcode ? `:${sendErrorInfo.subcode}` : ''}
+                    </span>
+                  )}
+                </div>
+                <p className="text-rose-700 leading-relaxed font-medium">
+                  {sendErrorInfo.explanation}
+                  {sendErrorInfo.isNonWhatsApp && contactPhone ? ` (${contactPhone})` : ''}
+                </p>
+                {sendErrorInfo.action && (
+                  <p className="text-[11px] text-rose-700/90 leading-relaxed">
+                    <strong>Next step:</strong> {sendErrorInfo.action}
+                  </p>
+                )}
+                {(sendErrorInfo.rawDetails || sendErrorInfo.rawMessage) && (
+                  <p className="text-[10px] font-mono text-rose-600/85 break-words">
+                    Meta: {sendErrorInfo.rawDetails || sendErrorInfo.rawMessage}
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSendErrorInfo(null);
+                setError(null);
+              }}
+              className="p-0.5 rounded text-rose-400 hover:text-rose-700 shrink-0"
+              aria-label="Dismiss template error"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
+        ) : (
+          error && (
+            <div className="mx-4 mt-3 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-start gap-2 font-medium shrink-0">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )
         )}
 
         {/* Content */}
@@ -375,9 +438,9 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
             </a>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 flex-1 overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-2 flex-1 min-h-0 overflow-y-auto md:overflow-hidden">
             {/* Left Column: Template Selection, Header Media Upload & Variable Inputs */}
-            <div className="p-4 border-r border-slate-100 overflow-y-auto space-y-4">
+            <div className="p-4 border-b md:border-b-0 md:border-r border-slate-100 md:overflow-y-auto md:min-h-0 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Select WhatsApp Template
@@ -768,7 +831,7 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
             </div>
 
             {/* Right Column: Live WhatsApp Bubble Preview */}
-            <div className="p-4 bg-slate-100/70 flex flex-col justify-between overflow-y-auto">
+            <div className="p-4 bg-slate-100/70 flex flex-col justify-between md:overflow-y-auto md:min-h-0">
               <div>
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 mb-3">
                   <Eye className="w-3.5 h-3.5 text-emerald-600" />
@@ -916,6 +979,6 @@ export default function SendTemplateModal({ isOpen, onClose, onSend, contactName
           </div>
         )}
       </div>
-    </div>
+    </ModalPortal>
   );
 }

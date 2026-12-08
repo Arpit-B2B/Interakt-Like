@@ -287,7 +287,7 @@ export default function InboxPage() {
         {/* Right Pane: Customer 360 Panel (Compact & Toggleable; full drawer on mobile/tablet) */}
         {showCustomerPanel && (
           <div
-            className="fixed inset-0 z-40 lg:static lg:z-auto flex justify-end bg-slate-950/50 lg:bg-transparent"
+            className="fixed inset-0 z-[60] lg:static lg:z-auto flex justify-end bg-slate-950/50 lg:bg-transparent"
             onClick={() => setShowCustomerPanel(false)}
           >
             <div className="w-full sm:w-80 lg:w-auto h-full bg-white shadow-2xl lg:shadow-none" onClick={(e) => e.stopPropagation()}>

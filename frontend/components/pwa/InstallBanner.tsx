@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePwa } from '@/context/PwaContext';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 export default function InstallBanner() {
   const {
@@ -27,14 +28,15 @@ export default function InstallBanner() {
     dismissInstallBanner,
   } = usePwa();
 
-  const [logoSrc, setLogoSrc] = useState<string | null>(null);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   const [isPrompting, setIsPrompting] = useState(false);
 
   if (!isMounted || isInstalled) {
     return null;
   }
 
-  const resolvedLogo = logoSrc || appLogo || '/icons/icon-192x192.png';
+  const resolvedLogo =
+    appLogo && failedLogoUrl !== appLogo ? appLogo : '/icons/icon-192x192.png';
 
   const handleInstallClick = async () => {
     setIsPrompting(true);
@@ -59,9 +61,10 @@ export default function InstallBanner() {
             <div className="flex items-start gap-3">
               <div className="w-11 h-11 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
                 <img
+                  key={resolvedLogo}
                   src={resolvedLogo}
                   alt={appName}
-                  onError={() => setLogoSrc('/icons/icon-192x192.png')}
+                  onError={() => setFailedLogoUrl(appLogo)}
                   className="w-full h-full object-contain rounded-lg"
                 />
               </div>
@@ -114,24 +117,22 @@ export default function InstallBanner() {
       )}
 
       {showInstallModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pwa-install-guide-title"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4"
-          onClick={() => setShowInstallModal(false)}
+        <ModalPortal
+          onBackdropClick={() => setShowInstallModal(false)}
+          backdropClassName="bg-slate-950/70 backdrop-blur-sm"
         >
           <div
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
-            onClick={(e) => e.stopPropagation()}
+            aria-labelledby="pwa-install-guide-title"
+            className="w-full sm:max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 sm:p-6 max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-11 h-11 rounded-xl bg-slate-900 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
                   <img
+                    key={resolvedLogo}
                     src={resolvedLogo}
                     alt={appName}
-                    onError={() => setLogoSrc('/icons/icon-192x192.png')}
+                    onError={() => setFailedLogoUrl(appLogo)}
                     className="w-full h-full object-contain rounded-lg bg-white"
                   />
                 </div>
@@ -256,7 +257,7 @@ export default function InstallBanner() {
               </button>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </>
   );

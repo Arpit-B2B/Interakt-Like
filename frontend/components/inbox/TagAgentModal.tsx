@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
-import { User, Conversation, SharedUser } from '@/lib/types';
-import { X, UserPlus, Check, UserMinus, ShieldAlert } from 'lucide-react';
+import { User, Conversation } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
+import { X, Check } from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
@@ -79,8 +80,8 @@ export default function TagAgentModal({ isOpen, onClose, conversation, onSuccess
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+    <ModalPortal onBackdropClick={onClose}>
+      <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
@@ -144,8 +145,8 @@ export default function TagAgentModal({ isOpen, onClose, conversation, onSuccess
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-400 capitalize">
-                          {member.role.replace('_', ' ')} • {member.email}
+                        <span className="text-[10px] text-slate-400">
+                          {member.email}
                         </span>
                       </div>
                     </div>
@@ -184,6 +185,6 @@ export default function TagAgentModal({ isOpen, onClose, conversation, onSuccess
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

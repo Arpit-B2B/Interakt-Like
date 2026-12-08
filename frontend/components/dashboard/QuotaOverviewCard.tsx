@@ -319,16 +319,13 @@ export default function QuotaOverviewCard({ quota, leaderboard, isAdmin, loading
                             #{idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">
-                              <span>{entry.name}</span>
-                              {entry.department && (
-                                <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[9px] font-semibold text-slate-500">
-                                  {entry.department}
-                                </span>
-                              )}
+                            <div className="text-xs font-bold text-slate-900 truncate">
+                              {entry.name}
                             </div>
-                            <div className="text-[10px] text-slate-400 truncate">
-                              {entry.role} · {entry.unique_quota_used.toLocaleString()} quota templates ·{' '}
+                            <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                              Role: {entry.role}
+                              {entry.department ? ` · Dept: ${entry.department}` : ''} ·{' '}
+                              {entry.unique_quota_used.toLocaleString()} quota templates ·{' '}
                               {entry.reply_messages.toLocaleString()} replies
                             </div>
                           </div>

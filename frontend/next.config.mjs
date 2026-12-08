@@ -1,6 +1,11 @@
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  distDir: process.env.NEXT_DIST_DIR || '.next',
+const PHASE_DEVELOPMENT_SERVER = 'phase-development-server';
+
+/** @type {(phase: string) => import('next').NextConfig} */
+const createNextConfig = (phase) => ({
+  // Keep dev server cache isolated from production .next so concurrent dev/build runs never corrupt chunks or CSS.
+  distDir:
+    process.env.NEXT_DIST_DIR ||
+    (phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next'),
   experimental: {
     instrumentationHook: true,
   },
@@ -11,12 +16,16 @@ const nextConfig = {
     ignoreBuildErrors: false,
   },
   async rewrites() {
-    return [
-      {
-        source: '/storage/:path*',
-        destination: '/api/storage/:path*',
-      },
-    ];
+    return {
+      beforeFiles: [
+        {
+          source: '/storage/:path*',
+          destination: '/api/storage/:path*',
+        },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
   },
   async headers() {
     return [
@@ -52,6 +61,6 @@ const nextConfig = {
       },
     ];
   },
-};
+});
 
-export default nextConfig;
+export default createNextConfig;

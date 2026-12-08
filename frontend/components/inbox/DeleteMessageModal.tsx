@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { X, Trash2, Users, User, AlertTriangle } from 'lucide-react';
 import { Message } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 
 export type DeleteMessageScope = 'everyone' | 'me';
 
@@ -41,8 +42,8 @@ export default function DeleteMessageModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+    <ModalPortal onBackdropClick={() => { if (deletingScope === null) onClose(); }}>
+      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2">
@@ -64,7 +65,7 @@ export default function DeleteMessageModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-3.5 text-xs">
+        <div className="p-5 space-y-3.5 text-xs overflow-y-auto">
           {error && (
             <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl font-semibold">
               {error}
@@ -144,6 +145,6 @@ export default function DeleteMessageModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

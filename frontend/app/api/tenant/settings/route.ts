@@ -1,9 +1,23 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
-import { APP_TIMEZONE } from '@/lib/timezone';
+import { APP_TIMEZONE, toUtcSqlDatetime } from '@/lib/timezone';
 
 export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate',
+};
+
+interface TenantRow {
+  id: number;
+  name: string;
+  slug: string;
+  industry: string | null;
+  status: string;
+  trial_ends_at: string | Date | null;
+  settings: unknown;
+}
 
 export async function GET(request: Request) {
   try {
@@ -16,13 +30,13 @@ export async function GET(request: Request) {
     if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
       return NextResponse.json(
         { message: 'Unauthorized. Workspace settings are restricted to Admin users.' },
-        { status: 403 }
+        { status: 403, headers: NO_STORE_HEADERS }
       );
     }
 
-    const tenant = await queryOne<any>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
+    const tenant = await queryOne<TenantRow>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
     if (!tenant) {
-      return NextResponse.json({ message: 'Tenant not found.' }, { status: 404 });
+      return NextResponse.json({ message: 'Tenant not found.' }, { status: 404, headers: NO_STORE_HEADERS });
     }
 
     const defaultSettings = {
@@ -40,23 +54,30 @@ export async function GET(request: Request) {
       allow_phone_search: true,
     };
 
-    const currentSettings = parseJson<Record<string, any>>(tenant.settings, {});
+    const currentSettings = parseJson<Record<string, unknown>>(tenant.settings, {});
     const mergedSettings = { ...defaultSettings, ...currentSettings, timezone: APP_TIMEZONE };
 
-    return NextResponse.json({
-      tenant: {
-        id: tenant.id,
-        name: tenant.name,
-        slug: tenant.slug,
-        industry: tenant.industry,
-        status: tenant.status,
-        trial_ends_at: toIsoString(tenant.trial_ends_at),
-        settings: mergedSettings,
+    return NextResponse.json(
+      {
+        tenant: {
+          id: tenant.id,
+          name: tenant.name,
+          slug: tenant.slug,
+          industry: tenant.industry,
+          status: tenant.status,
+          trial_ends_at: toIsoString(tenant.trial_ends_at),
+          settings: mergedSettings,
+        },
       },
-    });
-  } catch (error: any) {
+      { headers: NO_STORE_HEADERS }
+    );
+  } catch (error: unknown) {
     console.error('Get settings error:', error);
-    return NextResponse.json({ message: error.message || 'Server error' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Server error';
+    return NextResponse.json(
+      { message },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -71,42 +92,50 @@ export async function PUT(request: Request) {
     if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
       return NextResponse.json(
         { message: 'Unauthorized. Manage settings permission required.' },
-        { status: 403 }
+        { status: 403, headers: NO_STORE_HEADERS }
       );
     }
 
     const body = await request.json();
-    const { name, industry, logo_url, currency, timezone, support_email, support_phone, business_hours, auto_assign, allow_phone_search } = body;
+    const { name, industry, logo_url, currency, support_email, support_phone, business_hours, auto_assign, allow_phone_search } = body;
 
     if (!name || !currency) {
       return NextResponse.json(
         { errors: { name: ['Name and currency are required.'] } },
-        { status: 422 }
+        { status: 422, headers: NO_STORE_HEADERS }
       );
     }
 
     const fixedTimezone = APP_TIMEZONE;
 
-    const tenant = await queryOne<any>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
+    const tenant = await queryOne<TenantRow>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
     if (!tenant) {
-      return NextResponse.json({ message: 'Tenant not found.' }, { status: 404 });
+      return NextResponse.json({ message: 'Tenant not found.' }, { status: 404, headers: NO_STORE_HEADERS });
     }
 
-    const normalizedLogoUrl = typeof logo_url === 'string' ? logo_url.trim() : '';
-    if (
-      normalizedLogoUrl &&
-      !/^(https?:\/\/|\/(storage|icons)\/)/i.test(normalizedLogoUrl)
-    ) {
-      return NextResponse.json(
-        { message: 'Logo URL must start with https://, http://, or be an uploaded /storage/ path.' },
-        { status: 422 }
-      );
+    const currentSettings = parseJson<Record<string, unknown>>(tenant.settings, {});
+    const hasLogoUrlField =
+      Object.prototype.hasOwnProperty.call(body, 'logo_url') && logo_url !== undefined;
+
+    let resolvedLogoUrl: string | null =
+      typeof currentSettings.logo_url === 'string' ? currentSettings.logo_url : null;
+    if (hasLogoUrlField) {
+      const normalizedLogoUrl = typeof logo_url === 'string' ? logo_url.trim() : '';
+      if (
+        normalizedLogoUrl &&
+        !/^(https?:\/\/|\/(?:api\/)?(storage|icons)\/)/i.test(normalizedLogoUrl)
+      ) {
+        return NextResponse.json(
+          { message: 'Logo URL must start with https://, http://, or be an uploaded /storage/ path.' },
+          { status: 422, headers: NO_STORE_HEADERS }
+        );
+      }
+      resolvedLogoUrl = normalizedLogoUrl || null;
     }
 
-    const currentSettings = parseJson<Record<string, any>>(tenant.settings, {});
     const newSettings = {
       ...currentSettings,
-      logo_url: normalizedLogoUrl || null,
+      logo_url: resolvedLogoUrl,
       currency,
       timezone: fixedTimezone,
       support_email: support_email ?? null,
@@ -117,25 +146,34 @@ export async function PUT(request: Request) {
         allow_phone_search !== undefined ? Boolean(allow_phone_search) : (currentSettings.allow_phone_search ?? true),
     };
 
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const nowStr = toUtcSqlDatetime();
 
     await execute(
       'UPDATE tenants SET name = ?, industry = ?, settings = ?, updated_at = ? WHERE id = ?',
       [name, industry || tenant.industry, JSON.stringify(newSettings), nowStr, tenant.id]
     );
 
-    return NextResponse.json({
-      message: 'Workspace settings updated successfully',
-      tenant: {
-        id: tenant.id,
-        name,
-        slug: tenant.slug,
-        industry: industry || tenant.industry,
-        settings: newSettings,
+    return NextResponse.json(
+      {
+        message: 'Workspace settings updated successfully',
+        tenant: {
+          id: tenant.id,
+          name,
+          slug: tenant.slug,
+          industry: industry || tenant.industry,
+          status: tenant.status,
+          trial_ends_at: toIsoString(tenant.trial_ends_at),
+          settings: newSettings,
+        },
       },
-    });
-  } catch (error: any) {
+      { headers: NO_STORE_HEADERS }
+    );
+  } catch (error: unknown) {
     console.error('Update settings error:', error);
-    return NextResponse.json({ message: error.message || 'Server error' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Server error';
+    return NextResponse.json(
+      { message },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }

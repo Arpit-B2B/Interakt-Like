@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/apiClient';
 import { Tenant, User } from '@/lib/types';
 import { usePathname, useRouter } from 'next/navigation';
@@ -12,6 +12,8 @@ export interface LoginStepResult {
   expiresInSeconds?: number;
   message?: string;
 }
+
+type TenantUpdater = Tenant | null | ((prev: Tenant | null) => Tenant | null);
 
 interface AuthContextType {
   user: User | null;
@@ -27,9 +29,19 @@ interface AuthContextType {
   }>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  updateTenant: (nextTenant: TenantUpdater) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+function safeParseJson<T>(raw: string | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -39,32 +51,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const isInitialPathRef = useRef(true);
+  const tenantRef = useRef<Tenant | null>(null);
+  const profileSeqRef = useRef(0);
 
-  const refreshProfile = async () => {
+  const updateTenant = useCallback((nextTenantOrUpdater: TenantUpdater) => {
+    profileSeqRef.current += 1;
+    const next =
+      typeof nextTenantOrUpdater === 'function'
+        ? nextTenantOrUpdater(tenantRef.current)
+        : nextTenantOrUpdater;
+    tenantRef.current = next;
+    setTenant(next);
+    if (typeof window !== 'undefined') {
+      if (next) {
+        localStorage.setItem('auth_tenant', JSON.stringify(next));
+      } else {
+        localStorage.removeItem('auth_tenant');
+      }
+    }
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    const reqSeq = ++profileSeqRef.current;
     try {
       const res = await api.get('/auth/me');
+      if (profileSeqRef.current !== reqSeq) {
+        return;
+      }
       setUser(res.user);
-      setTenant(res.tenant);
+      const nextTenant: Tenant | null = res.tenant ?? null;
+      tenantRef.current = nextTenant;
+      setTenant(nextTenant);
       if (typeof window !== 'undefined') {
         localStorage.setItem('auth_user', JSON.stringify(res.user));
-        if (res.tenant) {
-          localStorage.setItem('auth_tenant', JSON.stringify(res.tenant));
+        if (nextTenant) {
+          localStorage.setItem('auth_tenant', JSON.stringify(nextTenant));
+        } else {
+          localStorage.removeItem('auth_tenant');
         }
       }
     } catch (err) {
       console.error('Failed to refresh user profile:', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     const storedToken = localStorage.getItem('auth_token');
-    const storedUser = localStorage.getItem('auth_user');
-    const storedTenant = localStorage.getItem('auth_tenant');
+    const storedUser = safeParseJson<User>(localStorage.getItem('auth_user'));
+    const storedTenant = safeParseJson<Tenant>(localStorage.getItem('auth_tenant'));
 
     if (storedToken) {
       setToken(storedToken);
-      if (storedUser) setUser(JSON.parse(storedUser));
-      if (storedTenant) setTenant(JSON.parse(storedTenant));
+      if (storedUser) setUser(storedUser);
+      if (storedTenant) {
+        tenantRef.current = storedTenant;
+        setTenant(storedTenant);
+      }
 
       // Refresh in background
       refreshProfile().finally(() => setIsLoading(false));
@@ -82,13 +124,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         refreshProfile();
       }
     };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'auth_tenant') {
+        const parsed = safeParseJson<Tenant>(event.newValue);
+        profileSeqRef.current += 1;
+        tenantRef.current = parsed;
+        setTenant(parsed);
+      } else if (event.key === 'auth_user') {
+        setUser(safeParseJson<User>(event.newValue));
+      } else if (event.key === 'auth_token' && !event.newValue) {
+        profileSeqRef.current += 1;
+        tenantRef.current = null;
+        setToken(null);
+        setUser(null);
+        setTenant(null);
+      }
+    };
     window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('storage', handleStorage);
     return () => {
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('storage', handleStorage);
     };
-  }, []);
+  }, [refreshProfile]);
 
   useEffect(() => {
     if (isInitialPathRef.current) {
@@ -98,12 +158,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined' && localStorage.getItem('auth_token')) {
       refreshProfile();
     }
-  }, [pathname]);
+  }, [pathname, refreshProfile]);
 
   const completeSession = async (data: { token: string; user: User; tenant?: Tenant | null }) => {
+    profileSeqRef.current += 1;
     setToken(data.token);
     setUser(data.user);
     if (data.tenant !== undefined) {
+      tenantRef.current = data.tenant;
       setTenant(data.tenant);
     }
     localStorage.setItem('auth_token', data.token);
@@ -181,6 +243,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Continue client cleanup even if request fails
     } finally {
+      profileSeqRef.current += 1;
+      tenantRef.current = null;
       setUser(null);
       setTenant(null);
       setToken(null);
@@ -206,7 +270,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, tenant, token, isLoading, login, verifyOtp, resendOtp, logout, refreshProfile }}>
+    <AuthContext.Provider value={{ user, tenant, token, isLoading, login, verifyOtp, resendOtp, logout, refreshProfile, updateTenant }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/server/auth';
 import { queryOne } from '@/lib/server/db';
-import { ensurePushSubscriptionsTable, getVapidConfig } from '@/lib/server/push';
+import {
+  ensurePushSubscriptionsTable,
+  getVapidConfig,
+  hasPushSubscriptionForUser,
+} from '@/lib/server/push';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,10 +25,24 @@ export async function GET(request: Request) {
       [user.tenant_id, user.id]
     );
 
+    const url = new URL(request.url);
+    const endpointHash = url.searchParams.get('endpoint_hash')?.trim() || '';
+    const currentDeviceRegistered = endpointHash
+      ? await hasPushSubscriptionForUser({
+          tenantId: user.tenant_id,
+          userId: user.id,
+          endpointHash,
+        })
+      : null;
+
+    const supported = vapid.configured && vapid.valid;
+
     return NextResponse.json({
-      supported: vapid.configured,
-      publicKey: vapid.configured ? vapid.publicKey : null,
+      supported,
+      publicKey: supported ? vapid.publicKey : null,
       subscribedDevices: Number(countRow?.total || 0),
+      currentDeviceRegistered,
+      error: !supported ? vapid.error || null : null,
     });
   } catch (error: unknown) {
     console.error('Get VAPID key error:', error);

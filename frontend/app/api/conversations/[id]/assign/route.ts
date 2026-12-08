@@ -56,7 +56,7 @@ export async function POST(
 
     return NextResponse.json({
       message: assignedUser
-        ? `Conversation assigned to ${assignedUser.name}${assignedUser.tm_name ? ` (${assignedUser.tm_name})` : ''}`
+        ? `Conversation assigned to ${assignedUser.name}`
         : 'Conversation unassigned and moved to Admin Queue',
       assigned_user: assignedUser
         ? {

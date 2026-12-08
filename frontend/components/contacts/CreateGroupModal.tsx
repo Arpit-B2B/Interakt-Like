@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { ContactGroup } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 import { X, Users, Palette, Check } from 'lucide-react';
 
 interface Props {
@@ -83,8 +84,8 @@ export default function CreateGroupModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+    <ModalPortal onBackdropClick={() => { if (!loading) onClose(); }}>
+      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-2.5">
@@ -112,7 +113,7 @@ export default function CreateGroupModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-2.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-medium">
               {error}
@@ -186,6 +187,6 @@ export default function CreateGroupModal({
           </div>
         </form>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

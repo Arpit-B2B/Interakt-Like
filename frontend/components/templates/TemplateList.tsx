@@ -2,10 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { WhatsAppTemplate } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser } from '@/lib/department';
+import { isAdminUser, isScopedDepartmentUser } from '@/lib/department';
 import {
   FileCode,
   Plus,
@@ -22,8 +23,10 @@ import {
 } from 'lucide-react';
 
 export default function TemplateList() {
+  const router = useRouter();
   const { user } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
+  const showMetaId = isAdminUser(user);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -269,13 +272,24 @@ export default function TemplateList() {
             return (
               <div
                 key={tpl.id}
-                className="bg-white rounded-2xl p-5 border border-slate-200 hover:border-slate-300 transition shadow-sm flex flex-col justify-between"
+                role="button"
+                tabIndex={0}
+                onClick={() => router.push(`/templates/${tpl.id}/edit`)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    router.push(`/templates/${tpl.id}/edit`);
+                  }
+                }}
+                className="bg-white rounded-xl p-4 border border-slate-200 hover:border-emerald-300 hover:shadow-md transition shadow-sm flex flex-col justify-between cursor-pointer group focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h4 className="font-bold text-slate-900 text-xs font-mono">{tpl.name}</h4>
-                      <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-slate-900 text-xs font-mono truncate group-hover:text-emerald-700 transition">
+                        {tpl.name}
+                      </h4>
+                      <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                         <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                           {tpl.category}
                         </span>
@@ -299,7 +313,12 @@ export default function TemplateList() {
                         <span className="text-[10px] text-slate-400 font-mono">
                           {tpl.language}
                         </span>
-                        {tpl.meta_template_id && (
+                        {tpl.buttons && tpl.buttons.length > 0 && (
+                          <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                            {tpl.buttons.length} btn{tpl.buttons.length > 1 ? 's' : ''}
+                          </span>
+                        )}
+                        {showMetaId && tpl.meta_template_id && (
                           <span className="text-[9px] font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                             Meta ID: {tpl.meta_template_id}
                           </span>
@@ -314,7 +333,7 @@ export default function TemplateList() {
                     </div>
 
                     {/* Status Badge */}
-                    <div>
+                    <div className="shrink-0">
                       {isApproved && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -341,51 +360,37 @@ export default function TemplateList() {
                     </div>
                   </div>
 
-                  {/* Body Preview */}
-                  <div className="mt-3.5 p-3 bg-slate-50 rounded-xl text-xs text-slate-700 leading-relaxed border border-slate-150 line-clamp-4 font-sans">
-                    {tpl.header && (
-                      <div className="font-bold text-[11px] text-slate-900 pb-1 mb-1 border-b border-slate-200">
-                        {tpl.header.text || `[${tpl.header.type} Header]`}
-                      </div>
-                    )}
-                    <p className="whitespace-pre-wrap">{tpl.body}</p>
-                    {tpl.footer && (
-                      <p className="text-[10px] text-slate-400 mt-1 italic">{tpl.footer}</p>
-                    )}
-                  </div>
-
-                  {/* Buttons count badge */}
-                  {tpl.buttons && tpl.buttons.length > 0 && (
-                    <div className="mt-2 flex items-center gap-1 flex-wrap">
-                      {tpl.buttons.map((b, i) => (
-                        <span
-                          key={i}
-                          className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md"
-                        >
-                          {b.text}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  {/* Compact Single-Line Preview — full template opens on click / edit mode */}
+                  <p className="mt-2.5 px-2.5 py-1.5 bg-slate-50 rounded-lg text-[11px] text-slate-600 border border-slate-100 truncate font-sans">
+                    {tpl.body}
+                  </p>
                 </div>
 
                 {/* Card Actions Footer */}
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                <div
+                  className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <div className="flex items-center gap-1.5">
-                    {/* Edit Template Link */}
+                    {/* Edit / View Template Link */}
                     <Link
                       href={`/templates/${tpl.id}/edit`}
+                      onClick={(e) => e.stopPropagation()}
                       className="px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-[11px] font-bold transition flex items-center gap-1"
-                      title="Edit Template"
+                      title="Open & Edit Full Template"
                     >
                       <Edit3 className="w-3 h-3 text-slate-500" />
-                      <span>Edit</span>
+                      <span>Open / Edit</span>
                     </Link>
 
                     {/* Submit to Meta if Draft or Rejected */}
                     {(tpl.status === 'draft' || tpl.status === 'rejected') && (
                       <button
-                        onClick={() => handleSubmitToMeta(tpl.id)}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSubmitToMeta(tpl.id);
+                        }}
                         disabled={submittingId === tpl.id}
                         className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-bold transition flex items-center gap-1"
                       >
@@ -396,7 +401,11 @@ export default function TemplateList() {
 
                     {/* Sync Status Button */}
                     <button
-                      onClick={() => handleSyncStatus(tpl.id)}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSyncStatus(tpl.id);
+                      }}
                       disabled={syncingId === tpl.id}
                       title="Sync status with Meta Graph API"
                       className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
@@ -406,7 +415,11 @@ export default function TemplateList() {
                   </div>
 
                   <button
-                    onClick={() => handleDelete(tpl.id, tpl.name)}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDelete(tpl.id, tpl.name);
+                    }}
                     title="Delete Template"
                     className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
                   >

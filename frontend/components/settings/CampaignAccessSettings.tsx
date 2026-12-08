@@ -165,19 +165,19 @@ export default function CampaignAccessSettings({ onOpenRolesTab }: Props) {
                   className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition"
                 >
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-bold text-slate-900">{m.name}</span>
+                    <div className="text-xs font-bold text-slate-900 truncate">{m.name}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 truncate">{m.email}</div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                        {m.role}
+                        Role: {m.role}
                       </span>
                       {m.team?.name && (
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 inline-flex items-center gap-1">
                           <Users className="w-2.5 h-2.5" />
-                          <span>{m.team.name}</span>
+                          <span>Dept: {m.team.name}</span>
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">{m.email}</div>
                     {!isAdminRow && !roleHasCampaigns && (
                       <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-amber-700 font-medium">
                         <ShieldAlert className="w-3 h-3 shrink-0" />

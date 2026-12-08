@@ -45,6 +45,11 @@ import {
   MetaMediaType,
   inferClientMediaType,
 } from '@/lib/metaMediaGuidelines';
+import {
+  resolveCaughtWhatsAppError,
+  resolveWhatsAppError,
+  type ResolvedWhatsAppError,
+} from '@/lib/whatsappErrors';
 import AssignAgentModal from '@/components/inbox/AssignAgentModal';
 import SendTemplateModal, { TemplateMediaHeaderSelection } from '@/components/inbox/SendTemplateModal';
 import MessageInfoModal from '@/components/inbox/MessageInfoModal';
@@ -98,6 +103,7 @@ export default function ChatWindow({
   const [showMediaGuidelines, setShowMediaGuidelines] = useState(false);
   const [expectedUploadCategory, setExpectedUploadCategory] = useState<MetaMediaType | null>(null);
   const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<ResolvedWhatsAppError | null>(null);
   const [showTemplateModal, setShowTemplateModal] = useState(false);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -187,6 +193,7 @@ export default function ChatWindow({
     isAtBottomRef.current = true;
     setShowScrollToBottom(false);
     setShowStarredOnly(false);
+    setSendError(null);
   }, [conversation?.id]);
 
   useEffect(() => {
@@ -354,6 +361,7 @@ export default function ChatWindow({
     }
 
     setIsSending(true);
+    setSendError(null);
     try {
       scrollOnSendRef.current = true;
       if (activeTab === 'note') {
@@ -377,9 +385,9 @@ export default function ChatWindow({
       }
       setInputText('');
       removeSelectedFile();
-    } catch (err: any) {
+    } catch (err: unknown) {
       scrollOnSendRef.current = false;
-      alert(err.message || 'Failed to send message');
+      setSendError(resolveCaughtWhatsAppError(err, 'Failed to send message').resolved);
     } finally {
       setIsSending(false);
     }
@@ -395,6 +403,7 @@ export default function ChatWindow({
     }
   ) => {
     setIsSending(true);
+    setSendError(null);
     try {
       scrollOnSendRef.current = true;
       await onSendMessage(
@@ -481,7 +490,7 @@ export default function ChatWindow({
               <span className="truncate shrink-0">
                 {assignedUser ? (
                   <strong className="text-slate-700 font-medium">
-                    {assignedUser.name}{assignedUser.team ? ` (${assignedUser.team.name})` : ''}
+                    {assignedUser.name}
                   </strong>
                 ) : (
                   <span className="text-amber-700 font-semibold">Unassigned</span>
@@ -671,6 +680,8 @@ export default function ChatWindow({
           const isEdited = Boolean(msg.metadata?.is_edited);
           const isStarred = Boolean(msg.metadata?.is_starred);
           const isFailed = msg.status === 'failed' || Boolean(msg.metadata?.error);
+          const resolvedError =
+            isFailed && msg.metadata?.error ? resolveWhatsAppError(msg.metadata.error) : null;
           const hasAttachments =
             !isDeleted && ((msg.attachments && msg.attachments.length > 0) || !!msg.metadata?.attachment_url);
           const reactions: any[] = msg.metadata?.reactions || [];
@@ -1024,7 +1035,9 @@ export default function ChatWindow({
                         className="inline-flex items-center ml-0.5 cursor-pointer"
                         title={
                           isFailed
-                            ? 'Delivery Failed - Click to view error details'
+                            ? resolvedError
+                              ? `${resolvedError.badgeLabel} - Click to view error details`
+                              : 'Delivery Failed - Click to view error details'
                             : msg.status
                         }
                         onClick={() => setSelectedInfoMessage(msg)}
@@ -1084,11 +1097,23 @@ export default function ChatWindow({
                   <button
                     type="button"
                     onClick={() => setSelectedInfoMessage(msg)}
-                    className="mt-1 flex items-center gap-1.5 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 rounded-lg text-[11px] font-semibold transition cursor-pointer shadow-xs"
-                    title="Click to inspect Meta Cloud API error and resolution"
+                    className="mt-1 flex flex-col items-start gap-0.5 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 rounded-lg text-left transition cursor-pointer shadow-xs max-w-full"
+                    title={resolvedError?.action || 'Click to inspect Meta Cloud API error and resolution'}
                   >
-                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                    <span>Failed to deliver • View error details</span>
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-700">
+                      <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      <span>
+                        {resolvedError ? resolvedError.badgeLabel : 'Failed to deliver'}
+                      </span>
+                      <span className="text-rose-500 font-medium underline underline-offset-2 shrink-0">
+                        View details
+                      </span>
+                    </span>
+                    {resolvedError?.explanation && (
+                      <span className="text-[10px] leading-snug text-rose-700/90 pl-5">
+                        {resolvedError.explanation}
+                      </span>
+                    )}
                   </button>
                 )}
               </div>
@@ -1236,6 +1261,30 @@ export default function ChatWindow({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* Synchronous Send / Meta API Rejection Error */}
+        {sendError && (
+          <div className="mb-1.5 px-3 py-2 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-[11px] flex items-start justify-between gap-2 shadow-2xs">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-bold text-rose-800">{sendError.badgeLabel}</div>
+                <div className="text-rose-700 leading-snug mt-0.5">{sendError.explanation}</div>
+                {sendError.action && (
+                  <div className="text-[10px] text-rose-600 mt-0.5">{sendError.action}</div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSendError(null)}
+              className="p-0.5 text-rose-400 hover:text-rose-700 shrink-0"
+              aria-label="Dismiss send error"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -1412,6 +1461,7 @@ export default function ChatWindow({
         onClose={() => setShowTemplateModal(false)}
         onSend={handleSendTemplate}
         contactName={conversation.contact.name}
+        contactPhone={conversation.contact.phone}
       />
 
       {/* Assign to Agent / Line Manager Modal */}

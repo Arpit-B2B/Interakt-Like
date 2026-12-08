@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
 import { Role, PermissionItem } from '@/lib/types';
+import ModalPortal from '@/components/ui/ModalPortal';
 import {
   ShieldCheck,
   Shield,
@@ -1099,8 +1100,8 @@ export default function RolesPermissionsSettings() {
 
       {/* MODAL: Create New Role */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+        <ModalPortal onBackdropClick={() => { if (!isCreating) setShowCreateModal(false); }}>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-base text-slate-900">Create New Custom Role</h3>
               <button
@@ -1203,7 +1204,7 @@ export default function RolesPermissionsSettings() {
               </div>
             </form>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );

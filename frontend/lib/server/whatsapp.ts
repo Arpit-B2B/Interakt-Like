@@ -4,7 +4,13 @@ import { query, queryOne, execute, toIsoString, parseJson } from './db';
 import { decryptSecret, verifyHmacSha256Signature } from './crypto';
 import { APP_TIMEZONE, formatIsoInTimeZone } from '@/lib/timezone';
 import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
-import { notifyInboundWhatsAppPush } from './push';
+import {
+  buildStoredMessageError,
+  formatWhatsAppErrorLine,
+  resolveWhatsAppError,
+  type ResolvedWhatsAppError,
+} from '@/lib/whatsappErrors';
+import { notifyInboundWhatsAppPush, notifyWhatsAppStatusPushIfFailed } from './push';
 
 export interface WhatsAppWindowDetails {
   is_active: boolean;
@@ -120,13 +126,40 @@ export async function getWindowDetailsForConversations(
   return map;
 }
 
+export function parseMetaAppSecretList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  for (const part of raw.split(/[,\r\n]+/)) {
+    const trimmed = part.trim();
+    if (trimmed) seen.add(trimmed);
+  }
+  return Array.from(seen);
+}
+
 export function verifyMetaWebhookSignature(
   rawBody: string,
-  signatureHeader: string | null
+  signatureHeader: string | null,
+  additionalSecrets: string[] = []
 ): { valid: boolean; status: number; reason?: string } {
-  const appSecret = (process.env.META_APP_SECRET || process.env.WHATSAPP_APP_SECRET || '').trim();
+  const secretSet = new Set<string>();
+  for (const secret of additionalSecrets) {
+    for (const part of parseMetaAppSecretList(secret)) {
+      secretSet.add(part);
+    }
+  }
+  for (const envVal of [
+    process.env.META_APP_SECRET,
+    process.env.WHATSAPP_APP_SECRET,
+    process.env.META_APP_SECRETS,
+  ]) {
+    for (const part of parseMetaAppSecretList(envVal)) {
+      secretSet.add(part);
+    }
+  }
 
-  if (!appSecret) {
+  const candidateSecrets = Array.from(secretSet);
+
+  if (candidateSecrets.length === 0) {
     if (process.env.NODE_ENV !== 'production' && process.env.WHATSAPP_ALLOW_UNSIGNED_WEBHOOKS === 'true') {
       console.warn(
         'WHATSAPP_ALLOW_UNSIGNED_WEBHOOKS=true is enabled in non-production mode; skipping X-Hub-Signature-256 check.'
@@ -136,7 +169,7 @@ export function verifyMetaWebhookSignature(
     return {
       valid: false,
       status: 503,
-      reason: 'META_APP_SECRET is not configured on the server.',
+      reason: 'META_APP_SECRET is not configured on the server or WhatsApp account.',
     };
   }
 
@@ -148,7 +181,11 @@ export function verifyMetaWebhookSignature(
     };
   }
 
-  if (!verifyHmacSha256Signature(rawBody, signatureHeader, appSecret)) {
+  const matched = candidateSecrets.some((secret) =>
+    verifyHmacSha256Signature(rawBody, signatureHeader, secret)
+  );
+
+  if (!matched) {
     return {
       valid: false,
       status: 401,
@@ -965,7 +1002,14 @@ export async function sendMetaWhatsAppMessage({
   mediaId?: string;
   fileName?: string;
   skipTemplateFallback?: boolean;
-}): Promise<{ success: boolean; metaMessageId?: string; error?: string }> {
+}): Promise<{
+  success: boolean;
+  metaMessageId?: string;
+  error?: string;
+  errorCode?: number | null;
+  errorSubcode?: number | null;
+  errorInfo?: ResolvedWhatsAppError;
+}> {
   try {
     const account = await getConnectedWhatsAppAccount(tenantId);
 
@@ -1059,12 +1103,13 @@ export async function sendMetaWhatsAppMessage({
 
     if (!metaRes.ok || metaData.error) {
       console.error('Meta Send Error:', metaData.error);
-      const errDetail = metaData.error?.error_data?.details
-        ? ` — ${metaData.error.error_data.details}`
-        : '';
+      const errorInfo = resolveWhatsAppError(metaData.error);
       return {
         success: false,
-        error: `${metaData.error?.message || 'Meta Cloud API rejected the message.'}${errDetail}`,
+        error: errorInfo.formattedMessage,
+        errorCode: errorInfo.code,
+        errorSubcode: errorInfo.subcode,
+        errorInfo,
       };
     }
 
@@ -1423,7 +1468,7 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
     }
 
     // Insert message
-    await execute(
+    const msgInsert = await execute(
       `INSERT INTO messages (tenant_id, conversation_id, sender_id, direction, message_type, message, status, meta_message_id, is_internal_note, metadata, created_at, updated_at)
        VALUES (?, ?, NULL, 'inbound', ?, ?, 'delivered', ?, 0, ?, ?, ?)`,
       [
@@ -1440,16 +1485,19 @@ async function handleIncomingMessages(value: any, tenantId: number): Promise<voi
       ]
     );
 
-    // Fire Web Push alerts for authorized tenant users (non-blocking)
-    notifyInboundWhatsAppPush({
-      tenantId,
-      conversationId: Number(conversation.id),
-      assignedUserId: conversation.assigned_user_id ? Number(conversation.assigned_user_id) : null,
-      contactName: contact?.name || profileName || 'Customer',
-      messagePreview: textBody || 'New message received',
-    }).catch((pushErr) => {
+    // Fire Web Push alerts for authorized tenant users before returning webhook ACK
+    try {
+      await notifyInboundWhatsAppPush({
+        tenantId,
+        conversationId: Number(conversation.id),
+        assignedUserId: conversation.assigned_user_id ? Number(conversation.assigned_user_id) : null,
+        contactName: contact?.name || profileName || 'Customer',
+        messagePreview: textBody || 'New message received',
+        messageId: Number(msgInsert.insertId) || null,
+      });
+    } catch (pushErr) {
       console.warn('Web Push dispatch warning:', pushErr);
-    });
+    }
   }
 }
 
@@ -1475,6 +1523,7 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
       'SELECT id, status, metadata FROM messages WHERE tenant_id = ? AND meta_message_id = ? LIMIT 1',
       [tenantId, metaMessageId]
     );
+    const prevMsgStatus = msg ? String(msg.status || '') : null;
 
     if (msg) {
       const meta: any = parseJson(msg.metadata, {});
@@ -1483,13 +1532,13 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
       const incomingRank = MESSAGE_STATUS_RANK[newStatus] ?? -1;
 
       const nowIso = formatIsoInTimeZone(new Date(), APP_TIMEZONE) || now;
-      if (newStatus === 'failed' && errorObj) {
-        meta.error = {
-          code: errorObj.code || 0,
-          title: errorObj.title || 'Delivery Failure',
-          message: errorObj.message || errorObj.error_data?.details || 'Message could not be delivered by Meta',
-          details: errorObj.error_data?.details || null,
-        };
+      if (newStatus === 'failed') {
+        meta.error = buildStoredMessageError(
+          errorObj || {
+            title: 'Delivery Failure',
+            message: 'Message could not be delivered by Meta',
+          }
+        );
         meta.failed_at = meta.failed_at || nowIso;
       } else if (newStatus === 'sent') {
         meta.sent_at = meta.sent_at || nowIso;
@@ -1527,11 +1576,11 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
     }
 
     // 2. Update campaign_recipients table if part of a campaign (without downgrading read/delivered)
-    const errorDetails = errorObj?.error_data?.details ? ` — ${errorObj.error_data.details}` : '';
-    const errorCodePrefix = errorObj?.code ? `[#${errorObj.code}] ` : '';
     const errorStr = errorObj
-      ? `${errorCodePrefix}${errorObj.title || errorObj.message || 'Delivery failed'}${errorDetails}`
-      : null;
+      ? formatWhatsAppErrorLine(errorObj)
+      : newStatus === 'failed'
+        ? 'Delivery failed by Meta WhatsApp Cloud API'
+        : null;
     await execute(
       `UPDATE campaign_recipients 
        SET status = CASE
@@ -1580,6 +1629,25 @@ async function handleStatusUpdates(statuses: any[], tenantId: number): Promise<v
          WHERE id = ?`,
         [now, recipient.campaign_id]
       );
+    }
+
+    if (
+      newStatus === 'failed' &&
+      prevMsgStatus !== 'failed' &&
+      prevMsgStatus !== 'delivered' &&
+      prevMsgStatus !== 'read'
+    ) {
+      try {
+        await notifyWhatsAppStatusPushIfFailed({
+          tenantId,
+          metaMessageId,
+          errorCode: errorObj?.code ?? null,
+          errorTitle: errorObj?.title ?? null,
+          errorMessage: errorObj?.error_data?.details || errorObj?.message || null,
+        });
+      } catch (pushErr) {
+        console.warn('Failure status Web Push warning:', pushErr);
+      }
     }
   }
 }

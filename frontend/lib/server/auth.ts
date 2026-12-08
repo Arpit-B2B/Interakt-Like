@@ -691,6 +691,27 @@ export function getUserDepartmentScope(user: Pick<AuthenticatedUser, 'role' | 't
   return 'sales';
 }
 
+export function isAdminUser(user: Pick<AuthenticatedUser, 'role'> | null | undefined): boolean {
+  if (!user) return false;
+  return (
+    user.role === 'System Admin' ||
+    user.role === 'Super Admin' ||
+    user.role === 'tenant_admin' ||
+    user.role === 'super_admin'
+  );
+}
+
+export function sanitizeTemplateForUser<T extends { meta_template_id?: string | null }>(
+  template: T,
+  user: Pick<AuthenticatedUser, 'role'> | null | undefined
+): T {
+  if (isAdminUser(user)) return template;
+  return {
+    ...template,
+    meta_template_id: null,
+  };
+}
+
 export function isDepartmentScopedUser(user: Pick<AuthenticatedUser, 'role' | 'team'>): boolean {
   return getUserDepartmentScope(user) !== 'admin';
 }

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser, sanitizeTemplateForUser } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString, parseJson } from '@/lib/server/db';
 import { getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
@@ -156,21 +156,26 @@ export async function POST(request: Request) {
       [user.tenant_id]
     );
 
-    const formatted = allTemplates.map((t) => ({
-      id: t.id,
-      tenant_id: t.tenant_id,
-      name: t.name,
-      category: t.category,
-      language: t.language,
-      header: parseJson(t.header, null),
-      body: t.body,
-      footer: t.footer,
-      buttons: parseJson(t.buttons, null),
-      meta_template_id: t.meta_template_id,
-      status: t.status,
-      created_at: toIsoString(t.created_at),
-      updated_at: toIsoString(t.updated_at),
-    }));
+    const formatted = allTemplates.map((t) =>
+      sanitizeTemplateForUser(
+        {
+          id: t.id,
+          tenant_id: t.tenant_id,
+          name: t.name,
+          category: t.category,
+          language: t.language,
+          header: parseJson(t.header, null),
+          body: t.body,
+          footer: t.footer,
+          buttons: parseJson(t.buttons, null),
+          meta_template_id: t.meta_template_id,
+          status: t.status,
+          created_at: toIsoString(t.created_at),
+          updated_at: toIsoString(t.updated_at),
+        },
+        user
+      )
+    );
 
     return NextResponse.json({
       success: true,

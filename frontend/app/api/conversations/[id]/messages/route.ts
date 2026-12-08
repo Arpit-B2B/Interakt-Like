@@ -15,7 +15,9 @@ import {
   resolveTemplateMediaHeaderParam,
 } from '@/lib/server/whatsapp';
 import { MediaUploadValidationError, processAndSaveUploadedMedia } from '@/lib/server/media';
+import { notifyOutboundWhatsAppPush } from '@/lib/server/push';
 import { mergeMissingTemplateComponents, type MetaTemplateSendComponent } from '@/lib/templateParams';
+import { resolveWhatsAppError } from '@/lib/whatsappErrors';
 import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -458,32 +460,55 @@ export async function POST(
         msgStatus = 'sent';
       } else if (!metaResult.success) {
         console.warn('Meta delivery warning:', metaResult.error);
-        const errMsg = metaResult.error || '';
+        const resolvedErr =
+          metaResult.errorInfo ||
+          resolveWhatsAppError({
+            code: metaResult.errorCode,
+            subcode: metaResult.errorSubcode,
+            message: metaResult.error,
+          });
+
         // If Meta blocked due to 24-hr window
-        if (errMsg.includes('131047') || errMsg.toLowerCase().includes('window') || errMsg.toLowerCase().includes('re-engagement')) {
+        if (resolvedErr.code === 131047 || resolvedErr.category === 'window_closed') {
           return NextResponse.json(
             {
               message: 'WhatsApp 24-Hour Service Window is closed. Please send an approved WhatsApp Template to re-open the conversation.',
               code: 'WINDOW_EXPIRED',
               window,
+              meta_error: resolvedErr,
             },
             { status: 422 }
           );
         }
         // If recipient not registered in Meta developer test list
-        if (errMsg.includes('131030') || errMsg.toLowerCase().includes('allowed list')) {
+        if (resolvedErr.code === 131030) {
           return NextResponse.json(
             {
-              message: `Meta Cloud API (#131030): ${conversation.contact_phone} is not allowed as a recipient on this Meta WhatsApp account.`,
+              message: `${resolvedErr.explanation} (#131030 — ${conversation.contact_phone})`,
               code: 'META_RECIPIENT_NOT_ALLOWED',
+              meta_error: resolvedErr,
+            },
+            { status: 422 }
+          );
+        }
+        if (resolvedErr.isNonWhatsApp) {
+          const codeLabel = resolvedErr.code ? ` (#${resolvedErr.code})` : '';
+          return NextResponse.json(
+            {
+              message: `${resolvedErr.explanation}${codeLabel}`,
+              code: 'META_NOT_WHATSAPP_USER',
+              meta_error: resolvedErr,
             },
             { status: 422 }
           );
         }
         return NextResponse.json(
           {
-            message: `Meta API Error: ${errMsg}`,
+            message: resolvedErr.code
+              ? `${resolvedErr.title} (#${resolvedErr.code}): ${resolvedErr.explanation}`
+              : resolvedErr.explanation,
             code: 'META_API_ERROR',
+            meta_error: resolvedErr,
           },
           { status: 422 }
         );
@@ -533,6 +558,31 @@ export async function POST(
     );
 
     const updatedWindowDetails = windowState.details;
+
+    if (msgStatus !== 'failed') {
+      const outboundPreview =
+        finalMessageText ||
+        (messageType === 'template'
+          ? `Template: ${metadata?.template_name || 'WhatsApp Template'}`
+          : `[${messageType}]`);
+
+      await Promise.race([
+        notifyOutboundWhatsAppPush({
+          tenantId: user.tenant_id,
+          conversationId: Number(conversation.id),
+          messageId: Number(messageId),
+          assignedUserId: conversation.assigned_user_id ? Number(conversation.assigned_user_id) : null,
+          senderUserId: Number(user.id),
+          senderName: user.name,
+          contactName: conversation.contact_name || conversation.contact_phone || 'Customer',
+          messageType,
+          messagePreview: outboundPreview,
+        }).catch((pushErr) => {
+          console.warn('Outbound Web Push dispatch warning:', pushErr);
+        }),
+        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      ]);
+    }
 
     return NextResponse.json(
       {

@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/apiClient';
+import { useAuth } from '@/context/AuthContext';
+import { isAdminUser } from '@/lib/department';
 import { ContactGroup, Tag } from '@/lib/types';
 import {
   extractDynamicButtonSlots,
@@ -43,6 +45,8 @@ import Link from 'next/link';
 export default function CampaignWizard() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user } = useAuth();
+  const showMetaId = isAdminUser(user);
 
   // Wizard Steps: 1: Details -> 2: Template -> 3: Map Variables -> 4: Audience -> 5: Review
   const [currentStep, setCurrentStep] = useState(1);
@@ -865,7 +869,11 @@ export default function CampaignWizard() {
                       </div>
 
                       <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-                        <span>Meta ID: {tpl.meta_template_id || 'Not synced'}</span>
+                        <span>
+                          {showMetaId
+                            ? `Meta ID: ${tpl.meta_template_id || 'Not synced'}`
+                            : `Language: ${tpl.language || 'en_US'}`}
+                        </span>
                         {isSelected && (
                           <span className="font-bold text-emerald-700 flex items-center gap-1">
                             <Check className="w-3.5 h-3.5 stroke-[3]" />

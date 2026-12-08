@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, hasPermission, isDepartmentScopedUser, isAdminUser, sanitizeTemplateForUser } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { buildMetaTemplateComponents, getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
@@ -52,23 +52,28 @@ export async function GET(request: NextRequest) {
       whereParams
     );
 
-    const result = templates.map((t) => ({
-      id: t.id,
-      tenant_id: t.tenant_id,
-      created_by: t.created_by ?? null,
-      creator: t.created_by ? { id: t.created_by, name: t.creator_name || 'User' } : null,
-      name: t.name,
-      category: t.category,
-      language: t.language,
-      header: parseJson(t.header, null),
-      body: t.body,
-      footer: t.footer,
-      buttons: parseJson(t.buttons, null),
-      meta_template_id: t.meta_template_id,
-      status: t.status,
-      created_at: toIsoString(t.created_at),
-      updated_at: toIsoString(t.updated_at),
-    }));
+    const result = templates.map((t) =>
+      sanitizeTemplateForUser(
+        {
+          id: t.id,
+          tenant_id: t.tenant_id,
+          created_by: t.created_by ?? null,
+          creator: t.created_by ? { id: t.created_by, name: t.creator_name || 'User' } : null,
+          name: t.name,
+          category: t.category,
+          language: t.language,
+          header: parseJson(t.header, null),
+          body: t.body,
+          footer: t.footer,
+          buttons: parseJson(t.buttons, null),
+          meta_template_id: t.meta_template_id,
+          status: t.status,
+          created_at: toIsoString(t.created_at),
+          updated_at: toIsoString(t.updated_at),
+        },
+        user
+      )
+    );
 
     return NextResponse.json(result);
   } catch (error: any) {
@@ -254,17 +259,20 @@ export async function POST(request: Request) {
         message: submit_to_meta
           ? 'Template created and submitted to Meta for approval'
           : 'Template saved as draft',
-        data: {
-          ...template,
-          header: parseJson(template.header, null),
-          buttons: parseJson(template.buttons, null),
-          created_at: toIsoString(template.created_at),
-          updated_at: toIsoString(template.updated_at),
-        },
+        data: sanitizeTemplateForUser(
+          {
+            ...template,
+            header: parseJson(template.header, null),
+            buttons: parseJson(template.buttons, null),
+            created_at: toIsoString(template.created_at),
+            updated_at: toIsoString(template.updated_at),
+          },
+          user
+        ),
         meta: submit_to_meta
           ? {
               status: 'submitted',
-              meta_id: metaTemplateId,
+              meta_id: isAdminUser(user) ? metaTemplateId : null,
               note: 'Template dispatched to Meta Cloud API queue for review (usually reviewed within 1-24 hours).',
             }
           : null,
