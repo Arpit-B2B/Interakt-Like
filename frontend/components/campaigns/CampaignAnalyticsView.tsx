@@ -5,6 +5,8 @@ import { Campaign, CampaignRecipient } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { formatTimeInAppTz } from '@/lib/dateFormat';
 import { resolveWhatsAppError } from '@/lib/whatsappErrors';
+import { useAuth } from '@/context/AuthContext';
+import { isAdminUser } from '@/lib/department';
 import {
   Megaphone,
   ArrowLeft,
@@ -27,6 +29,8 @@ interface Props {
 }
 
 export default function CampaignAnalyticsView({ campaignId }: Props) {
+  const { user } = useAuth();
+  const isAdmin = isAdminUser(user);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [recipients, setRecipients] = useState<CampaignRecipient[]>([]);
   const [totalRecipients, setTotalRecipients] = useState(0);
@@ -332,7 +336,7 @@ export default function CampaignAnalyticsView({ campaignId }: Props) {
                         <div className="mt-1 p-2 rounded-lg bg-rose-50/90 border border-rose-200/80 text-[11px] space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1.5 font-semibold text-rose-800">
                             <span>{resolvedErr.title}</span>
-                            {resolvedErr.code && (
+                            {isAdmin && resolvedErr.code && (
                               <span className="px-1.5 py-0.2 rounded bg-rose-100 border border-rose-200 font-mono text-[10px] text-rose-700">
                                 #{resolvedErr.code}
                                 {resolvedErr.subcode ? `:${resolvedErr.subcode}` : ''}
@@ -340,7 +344,8 @@ export default function CampaignAnalyticsView({ campaignId }: Props) {
                             )}
                           </div>
                           <div className="text-rose-700 leading-snug">{resolvedErr.explanation}</div>
-                          {r.error_message &&
+                          {isAdmin &&
+                            r.error_message &&
                             r.error_message !== resolvedErr.formattedMessage &&
                             r.error_message !== resolvedErr.explanation && (
                               <div

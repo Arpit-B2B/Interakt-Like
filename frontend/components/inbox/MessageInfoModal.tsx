@@ -5,6 +5,8 @@ import { X, CheckCheck, Check, AlertCircle } from 'lucide-react';
 import { Message } from '@/lib/types';
 import { formatDateTimeInAppTz, formatTimeInAppTz } from '@/lib/dateFormat';
 import { resolveWhatsAppError } from '@/lib/whatsappErrors';
+import { useAuth } from '@/context/AuthContext';
+import { isAdminUser } from '@/lib/department';
 import ModalPortal from '@/components/ui/ModalPortal';
 
 interface Props {
@@ -32,6 +34,8 @@ export default function MessageInfoModal({
   message,
   contactPhone,
 }: Props) {
+  const { user } = useAuth();
+  const isAdmin = isAdminUser(user);
   if (!isOpen || !message) return null;
 
   const isInbound = message.direction === 'inbound';
@@ -135,7 +139,7 @@ export default function MessageInfoModal({
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {resolvedError?.code && (
+                  {isAdmin && resolvedError?.code && (
                     <span className="px-1.5 py-0.5 rounded bg-rose-200/70 text-rose-800 font-mono text-[10px] font-bold">
                       #{resolvedError.code}
                     </span>
@@ -159,30 +163,38 @@ export default function MessageInfoModal({
 
                 {resolvedError?.action && (
                   <div className="p-2 rounded-lg bg-white/80 border border-rose-200/70 text-[11px] text-slate-700 leading-relaxed">
-                    <span className="font-semibold text-slate-800">Suggested fix: </span>
+                    <span className="font-semibold text-slate-800">What you can do: </span>
                     {resolvedError.action}
+                  </div>
+                )}
+
+                {isAdmin && resolvedError?.adminAction && (
+                  <div className="p-2 rounded-lg bg-amber-50/90 border border-amber-200 text-[11px] text-amber-800 leading-relaxed">
+                    <span className="font-semibold">Admin note: </span>
+                    {resolvedError.adminAction}
                   </div>
                 )}
               </div>
 
-              {(resolvedError?.code ||
-                resolvedError?.subcode ||
-                resolvedError?.rawMessage ||
-                resolvedError?.rawDetails) && (
-                <div className="px-3.5 py-2 bg-white/60 text-[10px] font-mono text-slate-500 space-y-0.5">
-                  <div>
-                    Meta diagnostics:
-                    {resolvedError.code ? ` code=${resolvedError.code}` : ''}
-                    {resolvedError.subcode ? ` subcode=${resolvedError.subcode}` : ''}
-                    {resolvedError.rawTitle ? ` (${resolvedError.rawTitle})` : ''}
-                  </div>
-                  {(resolvedError.rawDetails || resolvedError.rawMessage) && (
-                    <div className="break-words text-slate-500">
-                      {resolvedError.rawDetails || resolvedError.rawMessage}
+              {isAdmin &&
+                (resolvedError?.code ||
+                  resolvedError?.subcode ||
+                  resolvedError?.rawMessage ||
+                  resolvedError?.rawDetails) && (
+                  <div className="px-3.5 py-2 bg-white/60 text-[10px] font-mono text-slate-500 space-y-0.5">
+                    <div>
+                      Meta diagnostics:
+                      {resolvedError.code ? ` code=${resolvedError.code}` : ''}
+                      {resolvedError.subcode ? ` subcode=${resolvedError.subcode}` : ''}
+                      {resolvedError.rawTitle ? ` (${resolvedError.rawTitle})` : ''}
                     </div>
-                  )}
-                </div>
-              )}
+                    {(resolvedError.rawDetails || resolvedError.rawMessage) && (
+                      <div className="break-words text-slate-500">
+                        {resolvedError.rawDetails || resolvedError.rawMessage}
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
           ) : (
             <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl bg-slate-50/50 text-xs">

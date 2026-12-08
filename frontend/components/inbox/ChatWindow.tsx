@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
+import { isAdminUser } from '@/lib/department';
 import {
   formatWhatsAppFullDateTime,
   formatWhatsAppTime,
@@ -85,7 +86,8 @@ export default function ChatWindow({
   onScrolledToMessage,
   onMobileBack,
 }: Props) {
-  const { tenant } = useAuth();
+  const { tenant, user } = useAuth();
+  const isAdmin = isAdminUser(user);
   const [activeTab, setActiveTab] = useState<'message' | 'note'>('message');
   const [inputText, setInputText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -1103,7 +1105,11 @@ export default function ChatWindow({
                     <span className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-700">
                       <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                       <span>
-                        {resolvedError ? resolvedError.badgeLabel : 'Failed to deliver'}
+                        {resolvedError
+                          ? isAdmin
+                            ? resolvedError.badgeLabel
+                            : resolvedError.shortReason
+                          : 'Failed to deliver'}
                       </span>
                       <span className="text-rose-500 font-medium underline underline-offset-2 shrink-0">
                         View details
@@ -1270,10 +1276,17 @@ export default function ChatWindow({
             <div className="flex items-start gap-2 min-w-0">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div className="min-w-0">
-                <div className="font-bold text-rose-800">{sendError.badgeLabel}</div>
+                <div className="font-bold text-rose-800">
+                  {isAdmin ? sendError.badgeLabel : sendError.title}
+                </div>
                 <div className="text-rose-700 leading-snug mt-0.5">{sendError.explanation}</div>
                 {sendError.action && (
                   <div className="text-[10px] text-rose-600 mt-0.5">{sendError.action}</div>
+                )}
+                {isAdmin && sendError.adminAction && (
+                  <div className="text-[10px] text-amber-800 mt-0.5">
+                    <strong>Admin note:</strong> {sendError.adminAction}
+                  </div>
                 )}
               </div>
             </div>

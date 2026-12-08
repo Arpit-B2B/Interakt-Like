@@ -35,6 +35,7 @@ export interface WhatsAppErrorCatalogEntry {
   shortReason: string;
   explanation: string;
   action: string;
+  adminAction?: string;
   category: WhatsAppErrorCategory;
   isNonWhatsApp?: boolean;
   isUndeliverable?: boolean;
@@ -47,6 +48,7 @@ export interface ResolvedWhatsAppError {
   shortReason: string;
   explanation: string;
   action: string;
+  adminAction: string | null;
   category: WhatsAppErrorCategory;
   isNonWhatsApp: boolean;
   isUndeliverable: boolean;
@@ -63,6 +65,7 @@ export interface StoredMessageWhatsAppError {
   title: string;
   explanation: string;
   action?: string;
+  admin_action?: string | null;
   category?: WhatsAppErrorCategory;
   is_non_whatsapp?: boolean;
   is_undeliverable?: boolean;
@@ -72,27 +75,30 @@ export interface StoredMessageWhatsAppError {
   details?: string | null;
 }
 
+const NON_WHATSAPP_TITLE = 'Not a WhatsApp Number';
+const NON_WHATSAPP_SHORT = 'Not a WhatsApp number';
 const NON_WHATSAPP_EXPLANATION =
-  'This phone number is not registered on WhatsApp or cannot receive WhatsApp messages.';
+  'This phone number does not appear to be registered on WhatsApp or cannot receive WhatsApp messages right now.';
+const NON_WHATSAPP_ACTION =
+  'Please double-check the phone number and country code, or contact them via phone or email instead.';
 
 const WHATSAPP_ERROR_CATALOG: Record<number, WhatsAppErrorCatalogEntry> = {
   131026: {
-    title: 'Not a WhatsApp user / Undeliverable',
-    shortReason: 'Not a WhatsApp user / Undeliverable',
+    title: NON_WHATSAPP_TITLE,
+    shortReason: NON_WHATSAPP_SHORT,
     explanation: NON_WHATSAPP_EXPLANATION,
-    action:
-      'Confirm the phone number is active on WhatsApp, includes the correct country code, and that the recipient has accepted WhatsApp Terms of Service.',
+    action: NON_WHATSAPP_ACTION,
     category: 'not_whatsapp_user',
     isNonWhatsApp: true,
     isUndeliverable: true,
   },
   131030: {
-    title: 'Recipient not in allowed list',
-    shortReason: 'Not in allowed list / Undeliverable',
-    explanation:
-      'This phone number is not registered on WhatsApp or cannot receive WhatsApp messages from this account (in Meta test mode, recipients must be added to your allowed list).',
-    action:
-      'Add this recipient phone number in Meta App Dashboard → WhatsApp → API Setup → Manage phone number list, or switch to a live production WhatsApp number.',
+    title: NON_WHATSAPP_TITLE,
+    shortReason: NON_WHATSAPP_SHORT,
+    explanation: NON_WHATSAPP_EXPLANATION,
+    action: NON_WHATSAPP_ACTION,
+    adminAction:
+      'If this number actually uses WhatsApp and your workspace is currently using a Meta test number, add it in Meta App Dashboard → WhatsApp → API Setup → Manage phone number list, or switch to your live WhatsApp number in Settings.',
     category: 'not_whatsapp_user',
     isNonWhatsApp: true,
     isUndeliverable: true,
@@ -409,30 +415,28 @@ const WHATSAPP_ERROR_CATALOG: Record<number, WhatsAppErrorCatalogEntry> = {
 
 const WHATSAPP_SUBCODE_CATALOG: Record<string, Partial<WhatsAppErrorCatalogEntry>> = {
   '131026:2494073': {
-    title: 'Not a WhatsApp user / Undeliverable',
-    shortReason: 'Not a WhatsApp user / Undeliverable',
+    title: NON_WHATSAPP_TITLE,
+    shortReason: NON_WHATSAPP_SHORT,
     explanation: NON_WHATSAPP_EXPLANATION,
-    action:
-      'Verify the phone number is registered on WhatsApp with the right country code before retrying.',
+    action: NON_WHATSAPP_ACTION,
     category: 'not_whatsapp_user',
     isNonWhatsApp: true,
     isUndeliverable: true,
   },
   '131026:2494010': {
-    title: 'Not a WhatsApp user / Undeliverable',
-    shortReason: 'Not a WhatsApp user / Undeliverable',
-    explanation:
-      'This phone number is not registered on WhatsApp or cannot receive WhatsApp messages (outdated WhatsApp client or Terms of Service not yet accepted).',
-    action:
-      'Ask the recipient to update WhatsApp and accept the latest Terms of Service, or confirm they use WhatsApp on this number.',
+    title: NON_WHATSAPP_TITLE,
+    shortReason: NON_WHATSAPP_SHORT,
+    explanation: NON_WHATSAPP_EXPLANATION,
+    action: NON_WHATSAPP_ACTION,
     category: 'not_whatsapp_user',
     isNonWhatsApp: true,
     isUndeliverable: true,
   },
   '131026:2494038': {
-    title: 'Not a WhatsApp user / Undeliverable',
-    shortReason: 'Not a WhatsApp user / Undeliverable',
+    title: NON_WHATSAPP_TITLE,
+    shortReason: NON_WHATSAPP_SHORT,
     explanation: NON_WHATSAPP_EXPLANATION,
+    action: NON_WHATSAPP_ACTION,
     category: 'not_whatsapp_user',
     isNonWhatsApp: true,
     isUndeliverable: true,
@@ -644,6 +648,7 @@ export function resolveWhatsAppError(
       shortReason: entry.shortReason,
       explanation: entry.explanation,
       action: entry.action,
+      adminAction: entry.adminAction ?? null,
       category: entry.category,
       isNonWhatsApp: Boolean(entry.isNonWhatsApp),
       isUndeliverable: entry.isUndeliverable ?? true,
@@ -675,6 +680,7 @@ export function resolveWhatsAppError(
     explanation: fallbackExplanation,
     action:
       'Check the recipient phone number, WhatsApp Cloud API settings, and Meta Business Manager diagnostics before retrying.',
+    adminAction: null,
     category: 'unknown',
     isNonWhatsApp: false,
     isUndeliverable: true,
@@ -696,6 +702,7 @@ export function buildStoredMessageError(
     title: resolved.title,
     explanation: resolved.explanation,
     action: resolved.action,
+    admin_action: resolved.adminAction,
     category: resolved.category,
     is_non_whatsapp: resolved.isNonWhatsApp,
     is_undeliverable: resolved.isUndeliverable,

@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { api } from '@/lib/apiClient';
 import { WhatsAppTemplate } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser } from '@/lib/department';
+import { isAdminUser, isScopedDepartmentUser } from '@/lib/department';
 import ModalPortal from '@/components/ui/ModalPortal';
 import { META_MEDIA_GUIDELINES, MetaMediaType } from '@/lib/metaMediaGuidelines';
 import {
@@ -70,6 +70,7 @@ export default function SendTemplateModal({
 }: Props) {
   const { user } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
+  const isAdmin = isAdminUser(user);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
   const [variables, setVariables] = useState<Record<string, string>>({});
@@ -368,13 +369,18 @@ export default function SendTemplateModal({
         </div>
 
         {sendErrorInfo ? (
-          <div className="mx-4 mt-3 p-3.5 bg-rose-50 border border-rose-300 text-rose-800 text-xs rounded-xl flex items-start justify-between gap-2.5 shadow-2xs shrink-0">
+          <div className="mx-4 mt-3 p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl flex items-start justify-between gap-2.5 shadow-2xs shrink-0">
             <div className="flex items-start gap-2.5 min-w-0">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 font-bold text-rose-900">
                   <span>{sendErrorInfo.title}</span>
-                  {sendErrorInfo.code && (
+                  {sendErrorInfo.isNonWhatsApp && contactPhone && (
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-rose-200 font-mono text-[10px] font-semibold text-rose-700">
+                      {contactPhone}
+                    </span>
+                  )}
+                  {isAdmin && sendErrorInfo.code && (
                     <span className="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-200 font-mono text-[10px] text-rose-700">
                       #{sendErrorInfo.code}
                       {sendErrorInfo.subcode ? `:${sendErrorInfo.subcode}` : ''}
@@ -383,16 +389,20 @@ export default function SendTemplateModal({
                 </div>
                 <p className="text-rose-700 leading-relaxed font-medium">
                   {sendErrorInfo.explanation}
-                  {sendErrorInfo.isNonWhatsApp && contactPhone ? ` (${contactPhone})` : ''}
                 </p>
                 {sendErrorInfo.action && (
                   <p className="text-[11px] text-rose-700/90 leading-relaxed">
-                    <strong>Next step:</strong> {sendErrorInfo.action}
+                    <strong>What you can do:</strong> {sendErrorInfo.action}
                   </p>
                 )}
-                {(sendErrorInfo.rawDetails || sendErrorInfo.rawMessage) && (
-                  <p className="text-[10px] font-mono text-rose-600/85 break-words">
-                    Meta: {sendErrorInfo.rawDetails || sendErrorInfo.rawMessage}
+                {isAdmin && sendErrorInfo.adminAction && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                    <strong>Admin note:</strong> {sendErrorInfo.adminAction}
+                  </p>
+                )}
+                {isAdmin && (sendErrorInfo.rawDetails || sendErrorInfo.rawMessage) && (
+                  <p className="text-[10px] font-mono text-rose-600/80 break-words">
+                    Meta details: {sendErrorInfo.rawDetails || sendErrorInfo.rawMessage}
                   </p>
                 )}
               </div>

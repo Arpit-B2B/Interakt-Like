@@ -480,23 +480,12 @@ export async function POST(
             { status: 422 }
           );
         }
-        // If recipient not registered in Meta developer test list
-        if (resolvedErr.code === 131030) {
+        // If recipient is not registered on WhatsApp / restricted
+        if (resolvedErr.code === 131030 || resolvedErr.isNonWhatsApp) {
           return NextResponse.json(
             {
-              message: `${resolvedErr.explanation} (#131030 — ${conversation.contact_phone})`,
-              code: 'META_RECIPIENT_NOT_ALLOWED',
-              meta_error: resolvedErr,
-            },
-            { status: 422 }
-          );
-        }
-        if (resolvedErr.isNonWhatsApp) {
-          const codeLabel = resolvedErr.code ? ` (#${resolvedErr.code})` : '';
-          return NextResponse.json(
-            {
-              message: `${resolvedErr.explanation}${codeLabel}`,
-              code: 'META_NOT_WHATSAPP_USER',
+              message: `${resolvedErr.explanation}${conversation.contact_phone ? ` (${conversation.contact_phone})` : ''}`,
+              code: resolvedErr.code === 131030 ? 'META_RECIPIENT_NOT_ALLOWED' : 'META_NOT_WHATSAPP_USER',
               meta_error: resolvedErr,
             },
             { status: 422 }
