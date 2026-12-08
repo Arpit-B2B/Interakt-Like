@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireCampaignAccess, userCanManageOwnedResource } from '@/lib/server/auth';
 import { query, queryOne, toIsoString } from '@/lib/server/db';
 import { resolveWhatsAppError } from '@/lib/whatsappErrors';
 
@@ -33,9 +33,9 @@ export async function GET(
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, campaign.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only view recipients for campaigns you created.' },
+        { message: 'Forbidden: You can only view recipients for campaigns within your team.' },
         { status: 403 }
       );
     }

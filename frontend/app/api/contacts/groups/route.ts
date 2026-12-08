@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireGroupAccess, buildContactVisibilityCondition } from '@/lib/server/auth';
+import { requireGroupAccess, getContactVisibilityCondition } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const search = searchParams.get('search');
 
-    const visibility = buildContactVisibilityCondition(user, 'c');
+    const visibility = await getContactVisibilityCondition(user, 'c');
 
     let sql = `
       SELECT cg.id, cg.tenant_id, cg.name, cg.description, cg.color,
@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
     // Attach initial contact IDs if provided (only contacts visible to the user)
     let addedCount = 0;
     if (Array.isArray(contact_ids) && contact_ids.length > 0) {
-      const visibility = buildContactVisibilityCondition(user, 'c');
+      const visibility = await getContactVisibilityCondition(user, 'c');
       const validContacts = await query<{ id: number }>(
         `SELECT c.id FROM contacts c WHERE c.tenant_id = ? AND c.id IN (${contact_ids.map(() => '?').join(',')}) AND ${visibility.sql}`,
         [user.tenant_id, ...contact_ids, ...visibility.params]

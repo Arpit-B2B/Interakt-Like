@@ -15,6 +15,8 @@ export interface User {
   tenant_name?: string;
   team_id?: number | null;
   team?: { id: number; name: string; leader_id?: number | null } | null;
+  manager_id?: number | null;
+  manager?: { id: number; name: string; email?: string; role?: string } | null;
   department_scope?: 'admin' | 'sales' | 'purchase';
   led_teams?: { id: number; name: string }[];
   is_admin?: boolean;
@@ -416,6 +418,8 @@ export interface CampaignRecipient {
 export interface Campaign {
   id: number;
   tenant_id: number;
+  created_by?: number | null;
+  creator?: { id: number; name: string; role?: string } | null;
   template_id: number;
   template_name?: string;
   template_category?: string;

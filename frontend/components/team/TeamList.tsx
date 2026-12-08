@@ -4,7 +4,14 @@ import React, { useState, useEffect } from 'react';
 import { User, Team, Role, PermissionItem } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser, canUserManageCampaignAccess } from '@/lib/department';
+import {
+  isAdminUser,
+  isScopedDepartmentUser,
+  isManagerUser,
+  canUserManageCampaignAccess,
+  isManagerExemptRole,
+  buildManagerViewFilterOptions,
+} from '@/lib/department';
 import ModalPortal from '@/components/ui/ModalPortal';
 import {
   UserPlus,
@@ -37,12 +44,15 @@ interface Props {
 
 export default function TeamList({ members, onRefresh }: Props) {
   const { user } = useAuth();
+  const isAdmin = isAdminUser(user);
   const isScoped = isScopedDepartmentUser(user);
-  const canManage =
-    !isScoped &&
-    (user?.role === 'System Admin' ||
-      user?.permissions?.includes('manage_team') ||
-      user?.permissions?.includes('manage_roles'));
+  const isManager = isManagerUser(user);
+  const canManageGlobal =
+    isAdmin ||
+    (!isScoped &&
+      (user?.permissions?.includes('manage_team') ||
+        user?.permissions?.includes('manage_roles')));
+  const canManage = canManageGlobal || isManager;
   const canToggleCampaignAccess = canUserManageCampaignAccess(user);
 
   const [activeTab, setActiveTab] = useState<'members' | 'departments'>('members');
@@ -51,6 +61,7 @@ export default function TeamList({ members, onRefresh }: Props) {
   const [availablePermissions, setAvailablePermissions] = useState<PermissionItem[]>([]);
   const [isLoadingTeams, setIsLoadingTeams] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [managerViewFilter, setManagerViewFilter] = useState<string>('all');
 
   // Add Member Modal State
   const [showMemberModal, setShowMemberModal] = useState(false);
@@ -59,6 +70,7 @@ export default function TeamList({ members, onRefresh }: Props) {
   const [memberPassword, setMemberPassword] = useState('');
   const [memberPhone, setMemberPhone] = useState('');
   const [memberTeamId, setMemberTeamId] = useState<string>('');
+  const [memberManagerId, setMemberManagerId] = useState<string>('');
   const [memberCanSendCampaigns, setMemberCanSendCampaigns] = useState(true);
   const [isSubmittingMember, setIsSubmittingMember] = useState(false);
 
@@ -78,6 +90,7 @@ export default function TeamList({ members, onRefresh }: Props) {
   const [editMemberPhone, setEditMemberPhone] = useState('');
   const [editMemberRoleId, setEditMemberRoleId] = useState<number | null>(null);
   const [editMemberTeamId, setEditMemberTeamId] = useState<string>('');
+  const [editMemberManagerId, setEditMemberManagerId] = useState<string>('');
   const [editMemberStatus, setEditMemberStatus] = useState<'active' | 'inactive'>('active');
   const [editMemberCanSendCampaigns, setEditMemberCanSendCampaigns] = useState(true);
   const [isSubmittingEditMember, setIsSubmittingEditMember] = useState(false);
@@ -133,11 +146,87 @@ export default function TeamList({ members, onRefresh }: Props) {
     }
   };
 
+  const getManagerSortRank = (roleName: string) => {
+    const r = (roleName || '').trim().toLowerCase();
+    if (r === 'operations head') return 0;
+    if (r.includes('lm') || r.includes('line manager') || r.includes('manager') || r.includes('leader')) return 1;
+    if (r === 'system admin') return 2;
+    return 3;
+  };
+
+  const getEligibleManagers = (excludeUserId?: number) => {
+    return members
+      .filter((m) => m.status !== 'inactive' && m.id !== excludeUserId)
+      .sort((a, b) => {
+        const rankDiff = getManagerSortRank(a.role) - getManagerSortRank(b.role);
+        if (rankDiff !== 0) return rankDiff;
+        return a.name.localeCompare(b.name);
+      });
+  };
+
+  const renderManagerSelector = ({
+    roleName,
+    value,
+    onChange,
+    excludeUserId,
+    label = 'Reporting Manager',
+  }: {
+    roleName: string;
+    value: string;
+    onChange: (nextVal: string) => void;
+    excludeUserId?: number;
+    label?: string;
+  }) => {
+    const isExempt = isManagerExemptRole(roleName);
+    const eligibleManagers = getEligibleManagers(excludeUserId);
+    const isRequired = !isExempt && eligibleManagers.length > 0;
+
+    return (
+      <div>
+        <label className="block text-xs font-semibold text-slate-700 mb-1">
+          {label} {isRequired && <span className="text-rose-500">*</span>}
+        </label>
+        {isExempt ? (
+          <div className="px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-500 font-medium flex items-center justify-between gap-2">
+            <span>No Manager Required (Top-Level Role)</span>
+            <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          </div>
+        ) : (
+          <select
+            value={value}
+            required={isRequired}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
+          >
+            <option value="">
+              {eligibleManagers.length > 0
+                ? 'Select Reporting Manager...'
+                : 'No active managers available'}
+            </option>
+            {eligibleManagers.map((mgr) => (
+              <option key={mgr.id} value={String(mgr.id)}>
+                {mgr.name} ({mgr.role})
+              </option>
+            ))}
+          </select>
+        )}
+        <p className="text-[10px] text-slate-400 mt-1">
+          {isExempt
+            ? 'System Admin and Operations Head operate without a reporting manager.'
+            : 'Choose the manager this team member reports to.'}
+        </p>
+      </div>
+    );
+  };
+
   const handleSelectRole = (roleId: number) => {
     setSelectedRoleId(roleId);
     const r = roles.find((item) => item.id === roleId);
     if (r) {
       setSelectedPermissions(r.permissions || []);
+      if (isManagerExemptRole(r.name)) {
+        setMemberManagerId('');
+      }
     }
   };
 
@@ -157,15 +246,17 @@ export default function TeamList({ members, onRefresh }: Props) {
         payload.can_send_campaigns = memberCanSendCampaigns;
       }
 
+      let resolvedRoleName = '';
       if (roleMode === 'new') {
         if (!newRoleName.trim()) {
           setNotice({ type: 'error', text: 'Please enter a name for the new role.' });
           setIsSubmittingMember(false);
           return;
         }
+        resolvedRoleName = newRoleName.trim();
         payload.new_role = {
-          name: newRoleName.trim(),
-          display_name: newRoleDisplayName.trim() || newRoleName.trim(),
+          name: resolvedRoleName,
+          display_name: newRoleDisplayName.trim() || resolvedRoleName,
           description: newRoleDescription.trim() || null,
           permissions: selectedPermissions,
         };
@@ -176,10 +267,19 @@ export default function TeamList({ members, onRefresh }: Props) {
           setIsSubmittingMember(false);
           return;
         }
+        resolvedRoleName = targetRole.name;
         payload.role_id = targetRole.id;
         payload.role = targetRole.name;
         payload.permissions = selectedPermissions;
       }
+
+      const requiresManager = !isManagerExemptRole(resolvedRoleName);
+      if (requiresManager && getEligibleManagers().length > 0 && !memberManagerId) {
+        setNotice({ type: 'error', text: 'Please select a reporting manager for this role.' });
+        setIsSubmittingMember(false);
+        return;
+      }
+      payload.manager_id = requiresManager && memberManagerId ? parseInt(memberManagerId, 10) : null;
 
       const res = await api.post('/team', payload);
 
@@ -188,6 +288,7 @@ export default function TeamList({ members, onRefresh }: Props) {
       setMemberPassword('');
       setMemberPhone('');
       setMemberTeamId('');
+      setMemberManagerId('');
       setMemberCanSendCampaigns(true);
       setNewRoleName('');
       setNewRoleDisplayName('');
@@ -214,6 +315,7 @@ export default function TeamList({ members, onRefresh }: Props) {
     setEditMemberPhone(m.phone || '');
     setEditMemberStatus(m.status || 'active');
     setEditMemberTeamId(m.team_id ? String(m.team_id) : '');
+    setEditMemberManagerId(!isManagerExemptRole(m.role) && m.manager_id ? String(m.manager_id) : '');
     setEditMemberCanSendCampaigns(m.role === 'System Admin' ? true : m.can_send_campaigns !== false);
 
     let rId: number | null = m.role_id || null;
@@ -235,12 +337,20 @@ export default function TeamList({ members, onRefresh }: Props) {
     setNotice(null);
     try {
       const targetRole = roles.find((r) => r.id === editMemberRoleId);
+      const effectiveRoleName = targetRole?.name || editingMember.role;
+      const requiresManager = !isManagerExemptRole(effectiveRoleName);
+      if (requiresManager && getEligibleManagers(editingMember.id).length > 0 && !editMemberManagerId) {
+        setNotice({ type: 'error', text: 'Please select a reporting manager for this role.' });
+        setIsSubmittingEditMember(false);
+        return;
+      }
       const payload: any = {
         name: editMemberName,
         phone: editMemberPhone || null,
         role_id: editMemberRoleId,
         role: targetRole?.name,
         team_id: editMemberTeamId ? parseInt(editMemberTeamId) : null,
+        manager_id: requiresManager && editMemberManagerId ? parseInt(editMemberManagerId, 10) : null,
         status: editMemberStatus,
       };
       if (canToggleCampaignAccess) {
@@ -378,13 +488,42 @@ export default function TeamList({ members, onRefresh }: Props) {
     }
   };
 
-  // Filter members by search term
-  const filteredMembers = members.filter(
-    (m) =>
-      m.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (m.team?.name && m.team.name.toLowerCase().includes(searchTerm.toLowerCase()))
+  // Filter members by Manager View + Search term
+  const managerFilterOptions = buildManagerViewFilterOptions(members).filter((o) =>
+    o.value.startsWith('manager:')
   );
+
+  const getManagerSubtreeIds = (rootMgrId: number): Set<number> => {
+    const result = new Set<number>([rootMgrId]);
+    const queue = [rootMgrId];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const member of members) {
+        if (member.manager_id === current && !result.has(member.id)) {
+          result.add(member.id);
+          queue.push(member.id);
+        }
+      }
+    }
+    return result;
+  };
+
+  const selectedManagerSubtree = managerViewFilter.startsWith('manager:')
+    ? getManagerSubtreeIds(Number(managerViewFilter.split(':')[1]))
+    : null;
+
+  const filteredMembers = members.filter((m) => {
+    if (selectedManagerSubtree && !selectedManagerSubtree.has(m.id)) {
+      return false;
+    }
+    const q = searchTerm.toLowerCase();
+    return (
+      m.name.toLowerCase().includes(q) ||
+      m.email.toLowerCase().includes(q) ||
+      (m.team?.name && m.team.name.toLowerCase().includes(q)) ||
+      (m.manager?.name && m.manager.name.toLowerCase().includes(q))
+    );
+  });
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
@@ -424,49 +563,59 @@ export default function TeamList({ members, onRefresh }: Props) {
             )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            {isScoped
-              ? 'View members in your department. Team structure and roles are managed by Admin.'
-              : 'Organize Sales, Purchase, and Admin users into structured departments with hierarchical team leaders.'}
+            {canManageGlobal
+              ? 'Organize Sales, Purchase, and Admin users into structured departments with hierarchical team leaders.'
+              : isManager
+              ? 'Add and manage team members reporting in your hierarchy.'
+              : 'View members in your department. Team structure and roles are managed by Admin.'}
           </p>
         </div>
 
         {/* Tab Buttons */}
         <div className="flex items-center gap-2">
-          <div className="flex items-center p-1 bg-slate-100 rounded-xl text-xs font-bold">
-            <button
-              onClick={() => setActiveTab('members')}
-              className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition ${
-                activeTab === 'members'
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{isScoped ? 'My Team Members' : 'Members'}</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-slate-200 text-slate-700">
-                {members.length}
-              </span>
-            </button>
+          {canManageGlobal && (
+            <div className="flex items-center p-1 bg-slate-100 rounded-xl text-xs font-bold">
+              <button
+                onClick={() => setActiveTab('members')}
+                className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition ${
+                  activeTab === 'members'
+                    ? 'bg-white text-emerald-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Members</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-slate-200 text-slate-700">
+                  {members.length}
+                </span>
+              </button>
 
-            <button
-              onClick={() => setActiveTab('departments')}
-              className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition ${
-                activeTab === 'departments'
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5 text-blue-600" />
-              <span>{isScoped ? 'My Department' : 'Teams & Departments'}</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-slate-200 text-slate-700">
-                {teams.length}
-              </span>
-            </button>
-          </div>
+              <button
+                onClick={() => setActiveTab('departments')}
+                className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition ${
+                  activeTab === 'departments'
+                    ? 'bg-white text-emerald-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                <span>Teams &amp; Departments</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-slate-200 text-slate-700">
+                  {teams.length}
+                </span>
+              </button>
+            </div>
+          )}
 
           {canManage && activeTab === 'members' && (
             <button
-              onClick={() => setShowMemberModal(true)}
+              onClick={() => {
+                setRoleMode('existing');
+                if (!canManageGlobal && user?.id) {
+                  setMemberManagerId(String(user.id));
+                }
+                setShowMemberModal(true);
+              }}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm shrink-0"
             >
               <UserPlus className="w-3.5 h-3.5" />
@@ -474,7 +623,7 @@ export default function TeamList({ members, onRefresh }: Props) {
             </button>
           )}
 
-          {canManage && activeTab === 'departments' && (
+          {canManageGlobal && activeTab === 'departments' && (
             <button
               onClick={openCreateTeamModal}
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm shrink-0"
@@ -489,17 +638,33 @@ export default function TeamList({ members, onRefresh }: Props) {
       {/* TAB 1: Team Members Roster */}
       {activeTab === 'members' && (
         <div>
-          {/* Search bar */}
-          <div className="p-3 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between">
-            <div className="relative max-w-sm w-full">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search member by name, email, or team..."
-                className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+          {/* Search & Manager View Filter bar */}
+          <div className="p-3 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+              <div className="relative max-w-sm w-full flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search member by name, email, manager, or team..."
+                  className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              {managerFilterOptions.length > 0 && (
+                <select
+                  value={managerViewFilter}
+                  onChange={(e) => setManagerViewFilter(e.target.value)}
+                  className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  <option value="all">All Team Members</option>
+                  {managerFilterOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <span className="text-xs text-slate-500 font-medium hidden sm:inline">
               Showing {filteredMembers.length} member{filteredMembers.length === 1 ? '' : 's'}
@@ -579,6 +744,18 @@ export default function TeamList({ members, onRefresh }: Props) {
                               No Department
                             </span>
                           )}
+
+                          {!isManagerExemptRole(m.role) &&
+                            (m.manager ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                                <UserCheck className="w-3 h-3 text-sky-600" />
+                                <span>Manager: {m.manager.name}</span>
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-amber-600 font-medium italic">
+                                No Manager Assigned
+                              </span>
+                            ))}
                         </div>
                       </div>
                     </div>
@@ -661,7 +838,7 @@ export default function TeamList({ members, onRefresh }: Props) {
                         {m.status === 'active' ? 'Active' : 'Inactive'}
                       </span>
 
-                      {canManage && (
+                      {canManage && (canManageGlobal || m.id !== user?.id) && (
                         <div className="flex items-center gap-1.5 ml-1">
                           <button
                             type="button"
@@ -899,7 +1076,7 @@ export default function TeamList({ members, onRefresh }: Props) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className={`grid grid-cols-1 ${canManageGlobal ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
                     <input
@@ -924,21 +1101,23 @@ export default function TeamList({ members, onRefresh }: Props) {
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Department / Team</label>
-                    <select
-                      value={memberTeamId}
-                      onChange={(e) => setMemberTeamId(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none"
-                    >
-                      <option value="">No Department</option>
-                      {teams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {canManageGlobal && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Department / Team</label>
+                      <select
+                        value={memberTeamId}
+                        onChange={(e) => setMemberTeamId(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none"
+                      >
+                        <option value="">No Department</option>
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {canToggleCampaignAccess && (() => {
@@ -975,107 +1154,134 @@ export default function TeamList({ members, onRefresh }: Props) {
                   <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                     2. Role Assignment
                   </span>
-                  <div className="flex items-center p-0.5 bg-slate-100 rounded-lg text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoleMode('existing');
-                        if (selectedRoleId) {
-                          const r = roles.find((item) => item.id === selectedRoleId);
-                          if (r) setSelectedPermissions(r.permissions || []);
-                        }
-                      }}
-                      className={`px-3 py-1 rounded-md font-bold transition ${
-                        roleMode === 'existing'
-                          ? 'bg-white text-emerald-700 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Select Existing Role
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoleMode('new');
-                        setSelectedPermissions(['manage_contacts', 'send_templates']);
-                      }}
-                      className={`px-3 py-1 rounded-md font-bold transition flex items-center gap-1 ${
-                        roleMode === 'new'
-                          ? 'bg-white text-emerald-700 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Plus className="w-3 h-3 text-emerald-600" />
-                      <span>Create New Role</span>
-                    </button>
-                  </div>
+                  {canManageGlobal && (
+                    <div className="flex items-center p-0.5 bg-slate-100 rounded-lg text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoleMode('existing');
+                          if (selectedRoleId) {
+                            const r = roles.find((item) => item.id === selectedRoleId);
+                            if (r) setSelectedPermissions(r.permissions || []);
+                          }
+                        }}
+                        className={`px-3 py-1 rounded-md font-bold transition ${
+                          roleMode === 'existing'
+                            ? 'bg-white text-emerald-700 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Select Existing Role
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoleMode('new');
+                          setSelectedPermissions(['manage_contacts', 'send_templates']);
+                        }}
+                        className={`px-3 py-1 rounded-md font-bold transition flex items-center gap-1 ${
+                          roleMode === 'new'
+                            ? 'bg-white text-emerald-700 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Plus className="w-3 h-3 text-emerald-600" />
+                        <span>Create New Role</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {roleMode === 'existing' ? (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Select Role *
-                    </label>
-                    <select
-                      value={selectedRoleId || ''}
-                      onChange={(e) => handleSelectRole(Number(e.target.value))}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
-                    >
-                      {roles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.display_name || r.name} {r.is_system ? '(System Role)' : '(Custom Role)'} - {r.user_count || 0} user(s)
-                        </option>
-                      ))}
-                    </select>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Select Role *
+                      </label>
+                      <select
+                        value={selectedRoleId || ''}
+                        onChange={(e) => handleSelectRole(Number(e.target.value))}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
+                      >
+                        {roles.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.display_name || r.name} {r.is_system ? '(System Role)' : '(Custom Role)'} - {r.user_count || 0} user(s)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {renderManagerSelector({
+                      roleName: roles.find((r) => r.id === selectedRoleId)?.name || '',
+                      value: memberManagerId,
+                      onChange: setMemberManagerId,
+                    })}
                   </div>
                 ) : (
-                  <div className="p-3 bg-emerald-50/50 border border-emerald-200 rounded-xl space-y-3">
-                    <div className="text-xs font-bold text-emerald-900">Define New Role</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Role Name *
-                        </label>
-                        <input
-                          type="text"
-                          required={roleMode === 'new'}
-                          placeholder="e.g. Field Executive"
-                          value={newRoleName}
-                          onChange={(e) => setNewRoleName(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
-                        />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+                    <div className="p-3 bg-emerald-50/50 border border-emerald-200 rounded-xl space-y-3">
+                      <div className="text-xs font-bold text-emerald-900">Define New Role</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Role Name *
+                          </label>
+                          <input
+                            type="text"
+                            required={roleMode === 'new'}
+                            placeholder="e.g. Field Executive"
+                            value={newRoleName}
+                            onChange={(e) => {
+                              const nextName = e.target.value;
+                              setNewRoleName(nextName);
+                              if (isManagerExemptRole(nextName)) {
+                                setMemberManagerId('');
+                              }
+                            }}
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Display Title
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Senior Field Executive"
+                            value={newRoleDisplayName}
+                            onChange={(e) => setNewRoleDisplayName(e.target.value)}
+                            className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Display Title
+                          Role Description
                         </label>
                         <input
                           type="text"
-                          placeholder="e.g. Senior Field Executive"
-                          value={newRoleDisplayName}
-                          onChange={(e) => setNewRoleDisplayName(e.target.value)}
+                          placeholder="Operational scope for this new role..."
+                          value={newRoleDescription}
+                          onChange={(e) => setNewRoleDescription(e.target.value)}
                           className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         />
                       </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Role Description
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Operational scope for this new role..."
-                        value={newRoleDescription}
-                        onChange={(e) => setNewRoleDescription(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
+
+                    <div className="p-3 bg-slate-50/70 border border-slate-200 rounded-xl">
+                      {renderManagerSelector({
+                        roleName: newRoleName,
+                        value: memberManagerId,
+                        onChange: setMemberManagerId,
+                      })}
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Section 3: Review & Configure Role Permissions */}
-              <div className="space-y-3 pt-3 border-t border-slate-100">
+              {/* Section 3: Review & Configure Role Permissions (Global Admins only; Managers see role summary) */}
+              {canManageGlobal ? (
+                <div className="space-y-3 pt-3 border-t border-slate-100">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                     3. Review Role Permissions ({selectedPermissions.length} granted)
@@ -1203,6 +1409,15 @@ export default function TeamList({ members, onRefresh }: Props) {
                   })}
                 </div>
               </div>
+              ) : (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-600 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Selected role includes{' '}
+                    <strong>{selectedPermissions.length} permissions</strong> configured by System Admin.
+                  </span>
+                </div>
+              )}
 
               {/* Form Actions */}
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
@@ -1300,20 +1515,38 @@ export default function TeamList({ members, onRefresh }: Props) {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Assigned Role *
-                </label>
-                <select
-                  value={editMemberRoleId || ''}
-                  onChange={(e) => setEditMemberRoleId(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
-                >
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.display_name || r.name} {r.is_system ? '(System Role)' : '(Custom Role)'}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Assigned Role *
+                    </label>
+                    <select
+                      value={editMemberRoleId || ''}
+                      onChange={(e) => {
+                        const nextId = Number(e.target.value);
+                        setEditMemberRoleId(nextId);
+                        const nextRole = roles.find((item) => item.id === nextId);
+                        if (isManagerExemptRole(nextRole?.name)) {
+                          setEditMemberManagerId('');
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-semibold"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.display_name || r.name} {r.is_system ? '(System Role)' : '(Custom Role)'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {renderManagerSelector({
+                    roleName: roles.find((r) => r.id === editMemberRoleId)?.name || editingMember.role,
+                    value: editMemberManagerId,
+                    onChange: setEditMemberManagerId,
+                    excludeUserId: editingMember.id,
+                  })}
+                </div>
 
                 {editMemberRoleId && (
                   <div className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-600">
@@ -1333,23 +1566,25 @@ export default function TeamList({ members, onRefresh }: Props) {
                 )}
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Assign to Department / Team
-                </label>
-                <select
-                  value={editMemberTeamId}
-                  onChange={(e) => setEditMemberTeamId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none"
-                >
-                  <option value="">No Department (Unassigned)</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {canManageGlobal && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Assign to Department / Team
+                  </label>
+                  <select
+                    value={editMemberTeamId}
+                    onChange={(e) => setEditMemberTeamId(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none"
+                  >
+                    <option value="">No Department (Unassigned)</option>
+                    {teams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {canToggleCampaignAccess && (() => {
                 const selectedEditRole = roles.find((r) => r.id === editMemberRoleId);

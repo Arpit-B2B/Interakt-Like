@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, canAssignChats } from '@/lib/server/auth';
+import { requireAuth, authorizeConversationRouting } from '@/lib/server/auth';
 import { query, queryOne, execute } from '@/lib/server/db';
 
 export async function DELETE(
@@ -25,18 +25,17 @@ export async function DELETE(
       return NextResponse.json({ message: 'Conversation not found.' }, { status: 404 });
     }
 
-    // Role-based tag removal security
-    if (conversation.assigned_user_id === null) {
-      if (!canAssignChats(user)) {
-        return NextResponse.json(
-          { message: 'Only System Admin or authorized managers can remove tags from unassigned chats.' },
-          { status: 403 }
-        );
-      }
-    } else if (conversation.assigned_user_id !== user.id && !canAssignChats(user)) {
+    const routingCheck = await authorizeConversationRouting({
+      user,
+      conversation,
+      targetUserIds: [targetUserId],
+      allowNullTarget: false,
+      allowSelfShare: true,
+    });
+    if (!routingCheck.allowed) {
       return NextResponse.json(
-        { message: 'You do not have permission to remove tags from this conversation.' },
-        { status: 403 }
+        { message: routingCheck.error || 'You do not have permission to remove tags from this conversation.' },
+        { status: routingCheck.status || 403 }
       );
     }
 

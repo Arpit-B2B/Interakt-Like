@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isTeamLeader, isLineManager, isSystemAdmin, getSubordinateUserIds, canAssignChats } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  isLineManager,
+  isSystemAdmin,
+  isDepartmentScopedUser,
+  getSubordinateUserIds,
+  resolveManagerFilterUserIds,
+  canAssignChats,
+} from '@/lib/server/auth';
 import { query, queryOne, toIsoString, parseJson } from '@/lib/server/db';
 import { getWindowDetailsForConversations } from '@/lib/server/whatsapp';
 
@@ -39,15 +48,17 @@ export async function GET(request: NextRequest) {
     const subordinateIdParam = searchParams.get('subordinate_id')
       ? Number(searchParams.get('subordinate_id'))
       : null;
+    const managerIdParam = searchParams.get('manager_id');
 
     const tenantSettings = tenant?.settings || {};
     const allowPhoneSearch = tenantSettings.allow_phone_search !== false;
 
     const isAdminUser = isSystemAdmin(user);
     const lineManager = await isLineManager(user);
-    const hasViewAll = hasPermission(user, 'view_all_chats');
-    const canAssign = canAssignChats(user);
-    const canSearchPhone = hasViewAll || allowPhoneSearch;
+    const scopedUser = isDepartmentScopedUser(user);
+    const hasViewAll = isAdminUser || (!scopedUser && hasPermission(user, 'view_all_chats'));
+    const canAssign = isAdminUser || (!scopedUser && canAssignChats(user));
+    const canSearchPhone = hasViewAll || lineManager || allowPhoneSearch;
 
     const subordinateIds = lineManager ? await getSubordinateUserIds(user) : [];
 
@@ -91,6 +102,22 @@ export async function GET(request: NextRequest) {
       } else if (assignedToMe) {
         whereClauses.push('c.assigned_user_id = ?');
         whereParams.push(user.id);
+      } else if (managerIdParam && managerIdParam !== 'all') {
+        const mgrFilter = await resolveManagerFilterUserIds(user, managerIdParam);
+        if (!mgrFilter.authorized || (mgrFilter.userIds && mgrFilter.userIds.length === 0)) {
+          return NextResponse.json({
+            data: [],
+            current_page: page,
+            per_page: perPage,
+            total: 0,
+            last_page: 1,
+            stats: { personal_count: 0, team_count: 0 },
+          });
+        }
+        if (mgrFilter.userIds && mgrFilter.userIds.length > 0) {
+          whereClauses.push(`c.assigned_user_id IN (${mgrFilter.userIds.map(() => '?').join(',')})`);
+          whereParams.push(...mgrFilter.userIds);
+        }
       }
       // otherwise System Admin views all tenant chats
     } else if (lineManager) {

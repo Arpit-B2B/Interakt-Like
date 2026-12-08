@@ -35,7 +35,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
-import { isAdminUser } from '@/lib/department';
+import { isAdminUser, isManagerUser } from '@/lib/department';
 import {
   formatWhatsAppFullDateTime,
   formatWhatsAppTime,
@@ -88,6 +88,8 @@ export default function ChatWindow({
 }: Props) {
   const { tenant, user } = useAuth();
   const isAdmin = isAdminUser(user);
+  const canRouteConversation =
+    isAdmin || isManagerUser(user) || Boolean(user?.permissions?.includes('assign_chats'));
   const [activeTab, setActiveTab] = useState<'message' | 'note'>('message');
   const [inputText, setInputText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -504,14 +506,16 @@ export default function ChatWindow({
 
         {/* Action Controls */}
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          <button
-            onClick={() => setIsAssignModalOpen(true)}
-            className="h-7 px-2 bg-white hover:bg-slate-50 text-blue-700 border border-slate-200/90 rounded-lg text-[11px] font-semibold transition flex items-center gap-1"
-            title="Assign or route conversation"
-          >
-            <UserCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-            <span className="hidden sm:inline">Assign</span>
-          </button>
+          {canRouteConversation && (
+            <button
+              onClick={() => setIsAssignModalOpen(true)}
+              className="h-7 px-2 bg-white hover:bg-slate-50 text-blue-700 border border-slate-200/90 rounded-lg text-[11px] font-semibold transition flex items-center gap-1"
+              title="Assign or route conversation"
+            >
+              <UserCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="hidden sm:inline">Assign</span>
+            </button>
+          )}
 
           <select
             value={conversation.status}

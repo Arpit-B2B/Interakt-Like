@@ -6,7 +6,7 @@ import {
   getSubordinates,
   getUserDepartmentScope,
 } from '@/lib/server/auth';
-import { toIsoString } from '@/lib/server/db';
+import { toIsoString, query } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +22,10 @@ export async function GET(request: Request) {
     const adminUser = isSystemAdmin(user);
     const lineManager = await isLineManager(user);
     const subordinates = lineManager ? await getSubordinates(user) : [];
+    const ledTeams = await query<{ id: number; name: string }>(
+      'SELECT id, name FROM teams WHERE tenant_id = ? AND leader_id = ? ORDER BY name ASC',
+      [user.tenant_id, user.id]
+    );
     const departmentScope = getUserDepartmentScope(user);
 
     return NextResponse.json(
@@ -39,6 +43,9 @@ export async function GET(request: Request) {
           tenant_id: user.tenant_id,
           team_id: user.team_id,
           team: user.team,
+          manager_id: user.manager_id,
+          manager: user.manager,
+          led_teams: ledTeams,
           department_scope: departmentScope,
           is_admin: adminUser,
           is_line_manager: lineManager,

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireGroupAccess, buildContactVisibilityCondition } from '@/lib/server/auth';
+import { requireGroupAccess, getContactVisibilityCondition } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export async function GET(
@@ -24,7 +24,7 @@ export async function GET(
       return NextResponse.json({ message: 'Contact group not found.' }, { status: 404 });
     }
 
-    const visibility = buildContactVisibilityCondition(user, 'c');
+    const visibility = await getContactVisibilityCondition(user, 'c');
 
     // Fetch members with contact details (scoped to visible contacts)
     const members = await query<any>(

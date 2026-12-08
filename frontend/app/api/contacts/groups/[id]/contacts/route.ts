@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireGroupAccess, buildContactVisibilityCondition } from '@/lib/server/auth';
+import { requireGroupAccess, getContactVisibilityCondition } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
 export async function GET(
@@ -24,7 +24,7 @@ export async function GET(
       return NextResponse.json({ message: 'Contact group not found.' }, { status: 404 });
     }
 
-    const visibility = buildContactVisibilityCondition(user, 'c');
+    const visibility = await getContactVisibilityCondition(user, 'c');
 
     const members = await query<any>(
       `SELECT c.id, c.name, c.phone, c.email, c.company, c.location,
@@ -87,7 +87,7 @@ export async function POST(
     }
 
     // Verify contacts belong to the same tenant and are visible to the user
-    const visibility = buildContactVisibilityCondition(user, 'c');
+    const visibility = await getContactVisibilityCondition(user, 'c');
     const validContacts = await query<{ id: number }>(
       `SELECT c.id FROM contacts c WHERE c.tenant_id = ? AND c.id IN (${contactIds.map(() => '?').join(',')}) AND ${visibility.sql}`,
       [user.tenant_id, ...contactIds, ...visibility.params]

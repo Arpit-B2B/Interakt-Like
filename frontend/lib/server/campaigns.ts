@@ -15,7 +15,7 @@ import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types
 import { resolveCaughtWhatsAppError, resolveWhatsAppError } from '@/lib/whatsappErrors';
 import {
   AuthenticatedUser,
-  buildContactVisibilityCondition,
+  getContactVisibilityCondition,
   resolveUserRoleAndPermissions,
   userCanSendCampaigns,
 } from './auth';
@@ -33,7 +33,10 @@ export async function resolveCampaignAudience(
   tenantId: number,
   targetType: string,
   targetIds: number[],
-  options: { includeOptedOut?: boolean; user?: Pick<AuthenticatedUser, 'id' | 'role' | 'team'> } = {}
+  options: {
+    includeOptedOut?: boolean;
+    user?: Pick<AuthenticatedUser, 'id' | 'tenant_id' | 'role' | 'team'>;
+  } = {}
 ): Promise<CampaignRecipientRow[]> {
   const cleanType = ['all', 'groups', 'tags', 'contacts'].includes(targetType)
     ? targetType
@@ -49,7 +52,7 @@ export async function resolveCampaignAudience(
   const params: any[] = [tenantId];
 
   if (options.user) {
-    const vis = buildContactVisibilityCondition(options.user, 'c');
+    const vis = await getContactVisibilityCondition(options.user, 'c');
     if (vis.sql !== '1=1') {
       sql += ` AND ${vis.sql}`;
       params.push(...vis.params);
@@ -422,7 +425,7 @@ export async function processDueScheduledCampaigns(): Promise<{
         continue;
       }
 
-      let creatorScopeUser: Pick<AuthenticatedUser, 'id' | 'role' | 'team'> | undefined;
+      let creatorScopeUser: Pick<AuthenticatedUser, 'id' | 'tenant_id' | 'role' | 'team'> | undefined;
       if (camp.created_by) {
         const cRow = await queryOne<any>(
           `SELECT u.id, u.role_id, COALESCE(r.name, u.role) as role, COALESCE(u.can_send_campaigns, 1) as can_send_campaigns, tm.id as tm_id, tm.name as tm_name
@@ -450,6 +453,7 @@ export async function processDueScheduledCampaigns(): Promise<{
           }
           creatorScopeUser = {
             id: cRow.id,
+            tenant_id: camp.tenant_id,
             role: roleName,
             team: cRow.tm_id ? { id: cRow.tm_id, name: cRow.tm_name } : null,
           };

@@ -9,6 +9,8 @@ const MIGRATION_SCRIPTS = [
   'migrate-pwa-push.js',
   'migrate-2fa-otp.js',
   'migrate-whatsapp-app-secret.js',
+  'migrate-manager-id.js',
+  'migrate-manager-view.js',
 ];
 
 function main() {

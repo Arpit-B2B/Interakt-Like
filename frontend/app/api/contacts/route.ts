@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   requireAuth,
   hasPermission,
-  isDepartmentScopedUser,
-  buildContactVisibilityCondition,
+  getContactVisibilityCondition,
+  resolveManagerFilterUserIds,
+  resolveAllowedContactOwnerId,
   userCanManageGroups,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 import { normalizePhone, findExistingContactByPhone } from '@/lib/server/contacts';
+import { toUtcSqlDatetime } from '@/lib/timezone';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,18 +32,36 @@ export async function GET(request: NextRequest) {
     const optInStatus = searchParams.get('opt_in_status');
     const leadCategory = searchParams.get('lead_category');
     const groupId = searchParams.get('group_id');
+    const managerIdParam = searchParams.get('manager_id');
+    const ownerIdParam = searchParams.get('owner_id');
 
     const tenantSettings = tenant?.settings || {};
     const allowPhoneSearch = tenantSettings.allow_phone_search !== false;
     const canSearchPhone = hasPermission(user, 'manage_contacts') || allowPhoneSearch;
 
+    const filterScope = await resolveManagerFilterUserIds(user, managerIdParam);
+    if (!filterScope.authorized) {
+      return NextResponse.json({
+        data: [],
+        current_page: page,
+        per_page: perPage,
+        total: 0,
+        last_page: 1,
+      });
+    }
+
     const whereClauses: string[] = ['c.tenant_id = ?'];
     const whereParams: any[] = [user.tenant_id];
 
-    const visibility = buildContactVisibilityCondition(user, 'c');
+    const visibility = await getContactVisibilityCondition(user, 'c', filterScope.userIds);
     if (visibility.sql !== '1=1') {
       whereClauses.push(visibility.sql);
       whereParams.push(...visibility.params);
+    }
+
+    if (ownerIdParam && Number(ownerIdParam) > 0) {
+      whereClauses.push('c.owner_id = ?');
+      whereParams.push(Number(ownerIdParam));
     }
 
     if (groupId && userCanManageGroups(user)) {
@@ -219,27 +239,15 @@ export async function POST(request: Request) {
       );
     }
 
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const scopedUser = isDepartmentScopedUser(user);
-    let resolvedOwnerId: number | null = user.id;
-
-    if (!scopedUser && owner_id !== undefined) {
-      if (owner_id === null || owner_id === '') {
-        resolvedOwnerId = null;
-      } else {
-        const targetOwner = await queryOne<{ id: number }>(
-          'SELECT id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1',
-          [Number(owner_id), user.tenant_id]
-        );
-        if (!targetOwner) {
-          return NextResponse.json(
-            { message: 'Selected allotted user was not found in this workspace.' },
-            { status: 422 }
-          );
-        }
-        resolvedOwnerId = targetOwner.id;
-      }
+    const nowStr = toUtcSqlDatetime();
+    const ownerResolution = await resolveAllowedContactOwnerId(user, owner_id, user.id);
+    if (ownerResolution.error) {
+      return NextResponse.json(
+        { message: ownerResolution.error },
+        { status: ownerResolution.status || 422 }
+      );
     }
+    const resolvedOwnerId = ownerResolution.ownerId;
 
     let res;
     try {

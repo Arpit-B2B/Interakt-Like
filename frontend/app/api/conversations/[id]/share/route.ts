@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, canAssignChats } from '@/lib/server/auth';
+import { requireAuth, authorizeConversationRouting } from '@/lib/server/auth';
 import { query, queryOne, execute } from '@/lib/server/db';
+import { toUtcSqlDatetime } from '@/lib/timezone';
 
 export async function POST(
   request: Request,
@@ -30,27 +31,30 @@ export async function POST(
       return NextResponse.json({ message: 'Conversation not found.' }, { status: 404 });
     }
 
-    // Role-based tag/share security
-    if (conversation.assigned_user_id === null) {
-      if (!canAssignChats(user)) {
-        return NextResponse.json(
-          { message: 'Only System Admin or authorized managers can tag agents on unassigned chats.' },
-          { status: 403 }
-        );
-      }
-    } else if (conversation.assigned_user_id !== user.id && !canAssignChats(user)) {
+    const cleanTargetIds = user_ids.map(Number).filter((id: number) => Number.isInteger(id) && id > 0);
+    const routingCheck = await authorizeConversationRouting({
+      user,
+      conversation,
+      targetUserIds: cleanTargetIds,
+      allowNullTarget: false,
+      allowSelfShare: true,
+    });
+    if (!routingCheck.allowed) {
       return NextResponse.json(
-        { message: 'You do not have permission to tag agents on this conversation.' },
-        { status: 403 }
+        { message: routingCheck.error || 'You do not have permission to tag agents on this conversation.' },
+        { status: routingCheck.status || 403 }
       );
     }
 
-    const validUsers = await query<any>(
-      `SELECT id FROM users WHERE tenant_id = ? AND id IN (${user_ids.map(() => '?').join(',')})`,
-      [user.tenant_id, ...user_ids]
-    );
+    const validUsers =
+      cleanTargetIds.length > 0
+        ? await query<any>(
+            `SELECT id FROM users WHERE tenant_id = ? AND id IN (${cleanTargetIds.map(() => '?').join(',')})`,
+            [user.tenant_id, ...cleanTargetIds]
+          )
+        : [];
 
-    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const now = toUtcSqlDatetime();
 
     for (const u of validUsers) {
       const exists = await queryOne(

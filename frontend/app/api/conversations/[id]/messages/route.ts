@@ -3,7 +3,8 @@ import {
   requireAuth,
   userCanAccessConversation,
   hasPermission,
-  isDepartmentScopedUser,
+  getManagedScope,
+  buildCreatorVisibilityConditionForIds,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString, parseJson } from '@/lib/server/db';
 import {
@@ -346,31 +347,32 @@ export async function POST(
 
     if (conversation.contact_phone) {
       const isTemplate = messageType === 'template';
-      const scopedUser = isDepartmentScopedUser(user);
+      const scope = isTemplate ? await getManagedScope(user) : null;
       let templateName = isTemplate ? metadata?.template_name : undefined;
       let templateLanguage = isTemplate ? (metadata?.template_language || 'en_US') : undefined;
 
-      if (isTemplate && scopedUser) {
+      if (isTemplate && scope && scope.visibleUserIds !== null) {
+        const creatorVis = buildCreatorVisibilityConditionForIds(scope.visibleUserIds, 'created_by');
         if (templateName) {
           const ownedTpl = await queryOne<any>(
-            'SELECT id, name, language FROM templates WHERE tenant_id = ? AND name = ? AND created_by = ? LIMIT 1',
-            [user.tenant_id, templateName, user.id]
+            `SELECT id, name, language FROM templates WHERE tenant_id = ? AND name = ? AND ${creatorVis.sql} LIMIT 1`,
+            [user.tenant_id, templateName, ...creatorVis.params]
           );
           if (!ownedTpl) {
             return NextResponse.json(
-              { message: 'Forbidden: You can only send WhatsApp templates that you created.' },
+              { message: 'Forbidden: You can only send WhatsApp templates within your team.' },
               { status: 403 }
             );
           }
           templateLanguage = ownedTpl.language || templateLanguage;
         } else {
           const ownedFallbackTpl = await queryOne<any>(
-            "SELECT name, language FROM templates WHERE tenant_id = ? AND created_by = ? AND status = 'approved' AND name != 'hello_world' ORDER BY id ASC LIMIT 1",
-            [user.tenant_id, user.id]
+            `SELECT name, language FROM templates WHERE tenant_id = ? AND ${creatorVis.sql} AND status = 'approved' AND name != 'hello_world' ORDER BY id ASC LIMIT 1`,
+            [user.tenant_id, ...creatorVis.params]
           );
           if (!ownedFallbackTpl) {
             return NextResponse.json(
-              { message: 'You have no approved templates of your own. Create a template first to send template messages.' },
+              { message: 'You have no approved team templates. Create a template first to send template messages.' },
               { status: 422 }
             );
           }
@@ -449,7 +451,7 @@ export async function POST(
         templateName,
         templateLanguage,
         components: templateComponents,
-        skipTemplateFallback: scopedUser,
+        skipTemplateFallback: Boolean(scope && scope.visibleUserIds !== null),
         mediaId: resolvedMediaId,
         mediaUrl: resolvedMediaUrl,
         fileName: attachmentData?.file_name || metadata?.file_name,

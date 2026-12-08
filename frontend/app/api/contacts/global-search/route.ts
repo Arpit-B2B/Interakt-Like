@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, isDepartmentScopedUser, isSystemAdmin, getAdminUserIds } from '@/lib/server/auth';
+import {
+  requireAuth,
+  isDepartmentScopedUser,
+  isSystemAdmin,
+  getAdminUserIds,
+  getSubordinateUserIds,
+} from '@/lib/server/auth';
 import { query } from '@/lib/server/db';
 import { maskPhoneLast4 } from '@/lib/server/contacts';
 
@@ -122,6 +128,9 @@ export async function GET(request: NextRequest) {
     }
 
     const isScoped = isDepartmentScopedUser(user);
+    const subordinateIdSet = isAdminViewer
+      ? new Set<number>()
+      : new Set(await getSubordinateUserIds(user));
     const sharedConvIdSet = new Set<number>();
     if (isScoped && convIds.length > 0) {
       const convPlaceholders = convIds.map(() => '?').join(',');
@@ -161,7 +170,12 @@ export async function GET(request: NextRequest) {
           !isScoped ||
           c.owner_id === user.id ||
           c.created_by === user.id ||
-          Boolean(userConv);
+          (c.owner_id != null && subordinateIdSet.has(Number(c.owner_id))) ||
+          (c.created_by != null && subordinateIdSet.has(Number(c.created_by))) ||
+          Boolean(userConv) ||
+          contactConvs.some(
+            (cv) => cv.assigned_user_id != null && subordinateIdSet.has(Number(cv.assigned_user_id))
+          );
 
         return {
           id: c.id,

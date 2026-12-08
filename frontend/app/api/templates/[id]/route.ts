@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission, isDepartmentScopedUser, isAdminUser, sanitizeTemplateForUser } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  userCanManageOwnedResource,
+  isAdminUser,
+  sanitizeTemplateForUser,
+} from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { submitMetaMessageTemplate } from '@/lib/server/whatsapp';
 
@@ -28,9 +34,9 @@ export async function GET(
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, template.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only view WhatsApp templates that you created.' },
+        { message: 'Forbidden: You can only view WhatsApp templates within your team.' },
         { status: 403 }
       );
     }
@@ -84,9 +90,9 @@ export async function PUT(
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && existing.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, existing.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only edit WhatsApp templates that you created.' },
+        { message: 'Forbidden: You can only edit WhatsApp templates within your team.' },
         { status: 403 }
       );
     }
@@ -294,9 +300,9 @@ export async function DELETE(
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, template.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only delete WhatsApp templates that you created.' },
+        { message: 'Forbidden: You can only delete WhatsApp templates within your team.' },
         { status: 403 }
       );
     }

@@ -4,8 +4,11 @@ import {
   requirePermission,
   hasPermission,
   isDepartmentScopedUser,
+  isSystemAdmin,
+  isLineManager,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, withTransaction, toIsoString } from '@/lib/server/db';
+import { isManagerExemptRole } from '@/lib/department';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,12 +20,17 @@ export async function GET(request: NextRequest) {
     }
 
     const { user } = authOrResponse;
+    const adminUser = isSystemAdmin(user);
+    const scopedUser = isDepartmentScopedUser(user);
+    const lineManager = await isLineManager(user);
+
     if (
-      isDepartmentScopedUser(user) ||
-      (!hasPermission(user, 'manage_roles') && !hasPermission(user, 'manage_team'))
+      !adminUser &&
+      !lineManager &&
+      (scopedUser || (!hasPermission(user, 'manage_roles') && !hasPermission(user, 'manage_team')))
     ) {
       return NextResponse.json(
-        { message: 'Unauthorized. Role configuration is restricted to Admin users.' },
+        { message: 'Unauthorized. Role configuration is restricted to Admin or Manager users.' },
         { status: 403 }
       );
     }
@@ -56,17 +64,29 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const result = roles.map((r) => ({
-      id: r.id,
-      tenant_id: r.tenant_id,
-      name: r.name,
-      display_name: r.display_name || r.name,
-      description: r.description,
-      is_system: Boolean(r.is_system),
-      permissions: permsByRole[r.id] || [],
-      user_count: Number(r.user_count || 0),
-      created_at: toIsoString(r.created_at),
-    }));
+    const result = roles
+      .map((r) => ({
+        id: r.id,
+        tenant_id: r.tenant_id,
+        name: r.name,
+        display_name: r.display_name || r.name,
+        description: r.description,
+        is_system: Boolean(r.is_system),
+        permissions: permsByRole[r.id] || [],
+        user_count: Number(r.user_count || 0),
+        created_at: toIsoString(r.created_at),
+      }))
+      .filter((r) => {
+        if (adminUser) return true;
+        if (r.name === 'System Admin') return false;
+        if (scopedUser) {
+          if (isManagerExemptRole(r.name)) return false;
+          if (r.permissions.includes('manage_roles') || r.permissions.includes('manage_settings')) {
+            return false;
+          }
+        }
+        return true;
+      });
 
     return NextResponse.json(result);
   } catch (error: any) {

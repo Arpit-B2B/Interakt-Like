@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireCampaignAccess, userCanManageOwnedResource } from '@/lib/server/auth';
 import { queryOne, execute, parseJson } from '@/lib/server/db';
 import { executeCampaignDispatch, resolveCampaignAudience } from '@/lib/server/campaigns';
 
@@ -25,9 +25,9 @@ export async function POST(
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, campaign.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only dispatch campaigns that you created.' },
+        { message: 'Forbidden: You can only dispatch campaigns within your team.' },
         { status: 403 }
       );
     }
@@ -48,9 +48,9 @@ export async function POST(
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, template.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only use WhatsApp templates that you created.' },
+        { message: 'Forbidden: You can only use WhatsApp templates within your team.' },
         { status: 403 }
       );
     }

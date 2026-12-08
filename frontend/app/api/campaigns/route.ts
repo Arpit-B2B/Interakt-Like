@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
+import {
+  requireCampaignAccess,
+  resolveManagerFilterUserIds,
+  buildCreatorVisibilityConditionForIds,
+  userCanManageOwnedResource,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { executeCampaignDispatch, resolveCampaignAudience } from '@/lib/server/campaigns';
 import { APP_TIMEZONE, parseDateTimeInTimeZone, toUtcSqlDatetime } from '@/lib/timezone';
@@ -18,7 +23,24 @@ export async function GET(request: NextRequest) {
 
     const search = searchParams.get('search');
     const status = searchParams.get('status');
-    const scopedUser = isDepartmentScopedUser(user);
+    const managerIdParam = searchParams.get('manager_id');
+    const createdByParam = searchParams.get('created_by');
+
+    const filterScope = await resolveManagerFilterUserIds(user, managerIdParam);
+    if (!filterScope.authorized) {
+      return NextResponse.json({
+        campaigns: [],
+        total: 0,
+        metrics: {
+          total_campaigns: 0,
+          total_recipients: 0,
+          total_sent: 0,
+          total_delivered: 0,
+          total_read: 0,
+          total_failed: 0,
+        },
+      });
+    }
 
     const whereClauses: string[] = ['c.tenant_id = ?'];
     const whereParams: any[] = [user.tenant_id];
@@ -26,11 +48,35 @@ export async function GET(request: NextRequest) {
     const summaryWhereClauses: string[] = ['tenant_id = ?'];
     const summaryParams: any[] = [user.tenant_id];
 
-    if (scopedUser) {
+    const listVis = buildCreatorVisibilityConditionForIds(filterScope.userIds, 'c.created_by');
+    if (listVis.sql !== '1=1') {
+      whereClauses.push(listVis.sql);
+      whereParams.push(...listVis.params);
+      const summaryVis = buildCreatorVisibilityConditionForIds(filterScope.userIds, 'created_by');
+      summaryWhereClauses.push(summaryVis.sql);
+      summaryParams.push(...summaryVis.params);
+    }
+
+    if (createdByParam && Number(createdByParam) > 0) {
+      const targetCreatorId = Number(createdByParam);
+      if (filterScope.userIds !== null && !filterScope.userIds.includes(targetCreatorId)) {
+        return NextResponse.json({
+          campaigns: [],
+          total: 0,
+          metrics: {
+            total_campaigns: 0,
+            total_recipients: 0,
+            total_sent: 0,
+            total_delivered: 0,
+            total_read: 0,
+            total_failed: 0,
+          },
+        });
+      }
       whereClauses.push('c.created_by = ?');
-      whereParams.push(user.id);
+      whereParams.push(targetCreatorId);
       summaryWhereClauses.push('created_by = ?');
-      summaryParams.push(user.id);
+      summaryParams.push(targetCreatorId);
     }
 
     if (status && status !== 'all') {
@@ -61,9 +107,11 @@ export async function GET(request: NextRequest) {
 
     // Fetch campaigns
     const rows = await query<any>(
-      `SELECT c.*, t.name as template_name, t.category as template_category
+      `SELECT c.*, t.name as template_name, t.category as template_category,
+              u.id as creator_id, u.name as creator_name, u.role as creator_role
        FROM campaigns c
        LEFT JOIN templates t ON c.template_id = t.id
+       LEFT JOIN users u ON c.created_by = u.id
        WHERE ${whereSql}
        ORDER BY c.created_at DESC`,
       whereParams
@@ -76,6 +124,10 @@ export async function GET(request: NextRequest) {
       return {
         id: r.id,
         tenant_id: r.tenant_id,
+        created_by: r.created_by ?? null,
+        creator: r.creator_id
+          ? { id: r.creator_id, name: r.creator_name, role: r.creator_role }
+          : null,
         name: r.name,
         description: r.description || '',
         template_id: r.template_id,
@@ -164,9 +216,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, template.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only use WhatsApp templates that you created.' },
+        { message: 'Forbidden: You can only use WhatsApp templates created by you or your team.' },
         { status: 403 }
       );
     }
@@ -214,7 +266,7 @@ export async function POST(request: NextRequest) {
       initialStatus = 'scheduled';
     }
 
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const nowStr = toUtcSqlDatetime();
     const storedParams: Record<string, any> = {
       ...(template_params || {}),
       ...(media_header ? { __media_header: media_header } : {}),

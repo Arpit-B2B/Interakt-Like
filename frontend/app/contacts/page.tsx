@@ -10,14 +10,18 @@ import { Contact, User } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
 import {
   isScopedDepartmentUser,
+  isManagerUser,
   canUserManageGroups,
   canUserDeleteContacts,
   canUserBulkImportContacts,
+  buildManagerViewFilterOptions,
 } from '@/lib/department';
 
 export default function ContactsPage() {
   const { user } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
+  const isManager = isManagerUser(user);
+  const canManageTeamContacts = !isScoped || isManager;
   const canUseCampaigns = canUserManageGroups(user);
   const canDeleteContacts = canUserDeleteContacts(user);
   const canBulkImportContacts = canUserBulkImportContacts(user);
@@ -26,6 +30,7 @@ export default function ContactsPage() {
   const [assignableUsers, setAssignableUsers] = useState<User[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [optInFilter, setOptInFilter] = useState<'all' | 'opted_in' | 'opted_out' | 'pending'>('all');
+  const [ownerFilter, setOwnerFilter] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
@@ -34,6 +39,11 @@ export default function ContactsPage() {
       const params = new URLSearchParams();
       if (searchTerm) params.set('search', searchTerm);
       if (optInFilter !== 'all') params.set('opt_in_status', optInFilter);
+      if (ownerFilter.startsWith('manager:')) {
+        params.set('manager_id', ownerFilter.split(':')[1]);
+      } else if (ownerFilter.startsWith('member:')) {
+        params.set('owner_id', ownerFilter.split(':')[1]);
+      }
       const qs = params.toString();
       const endpoint = qs ? `/contacts?${qs}` : '/contacts';
       const res = await api.get(endpoint);
@@ -45,10 +55,10 @@ export default function ContactsPage() {
 
   useEffect(() => {
     fetchContacts();
-  }, [searchTerm, optInFilter]);
+  }, [searchTerm, optInFilter, ownerFilter]);
 
   useEffect(() => {
-    if (!user || isScoped) {
+    if (!user || !canManageTeamContacts) {
       setAssignableUsers([]);
       return;
     }
@@ -59,7 +69,9 @@ export default function ContactsPage() {
         setAssignableUsers(users.filter((u) => u.status === 'active'));
       })
       .catch(() => {});
-  }, [user, isScoped]);
+  }, [user, canManageTeamContacts]);
+
+  const filterOptions = canManageTeamContacts ? buildManagerViewFilterOptions(assignableUsers) : [];
 
   const handleAllotContact = async (contactId: number, ownerId: number | null) => {
     try {
@@ -79,8 +91,10 @@ export default function ContactsPage() {
     <AppLayout
       title="Customer CRM Directory"
       subtitle={
-        isScoped
+        !canManageTeamContacts
           ? 'View and manage contacts you created/added or that have been allotted to you'
+          : isManager
+          ? 'Manager View: Manage and allot contacts across yourself and your team members'
           : 'Manage all WhatsApp contacts, allot leads to team members, tags, and lead scores'
       }
     >
@@ -92,7 +106,11 @@ export default function ContactsPage() {
         setSearchTerm={setSearchTerm}
         optInFilter={optInFilter}
         setOptInFilter={setOptInFilter}
+        ownerFilter={ownerFilter}
+        setOwnerFilter={setOwnerFilter}
+        filterOptions={filterOptions}
         isScoped={isScoped}
+        isManager={isManager}
         canUseCampaigns={canUseCampaigns}
         canDeleteContacts={canDeleteContacts}
         assignableUsers={assignableUsers}

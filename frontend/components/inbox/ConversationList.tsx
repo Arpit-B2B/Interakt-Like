@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Conversation, Contact, StarredMessage } from '@/lib/types';
 import { api } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
+import { isScopedDepartmentUser } from '@/lib/department';
 import {
   formatWhatsAppFullDateTime,
   formatWhatsAppListTimestamp,
@@ -91,12 +92,17 @@ export default function ConversationList({
   const subordinates = user?.subordinates || [];
 
   // Role & Permission checks
+  const isScoped = isScopedDepartmentUser(user);
   const isTeamLeader = (user?.led_teams && user.led_teams.length > 0) || isLineManager;
-  const hasViewAll = isAdmin || user?.permissions?.includes('view_all_chats') || false;
-  const canViewUnassigned = hasViewAll || isTeamLeader;
+  const hasViewAll = isAdmin || (!isScoped && Boolean(user?.permissions?.includes('view_all_chats')));
+  const canViewUnassigned =
+    isAdmin ||
+    (!isScoped &&
+      (hasViewAll || Boolean(user?.permissions?.includes('assign_chats'))));
 
   // Phone search permission check: if allow_phone_search is false in tenant settings, users without manage_contacts or view_all cannot search by phone
-  const allowPhoneSearch = hasViewAll || user?.permissions?.includes('manage_contacts') || tenant?.settings?.allow_phone_search !== false;
+  const allowPhoneSearch =
+    hasViewAll || isLineManager || user?.permissions?.includes('manage_contacts') || tenant?.settings?.allow_phone_search !== false;
 
   // Load CRM contacts or Starred messages when tab is chosen
   useEffect(() => {

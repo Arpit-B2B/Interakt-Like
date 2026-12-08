@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireCampaignAccess, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireCampaignAccess, userCanManageOwnedResource } from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 
 export async function GET(
@@ -27,9 +27,9 @@ export async function GET(
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, campaign.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only view campaigns that you created.' },
+        { message: 'Forbidden: You can only view campaigns within your team.' },
         { status: 403 }
       );
     }
@@ -124,9 +124,9 @@ export async function DELETE(
       return NextResponse.json({ message: 'Campaign not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && campaign.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, campaign.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only delete campaigns that you created.' },
+        { message: 'Forbidden: You can only delete campaigns within your team.' },
         { status: 403 }
       );
     }

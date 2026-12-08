@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission, isDepartmentScopedUser, isAdminUser, sanitizeTemplateForUser } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  getManagedScope,
+  buildCreatorVisibilityConditionForIds,
+  isAdminUser,
+  sanitizeTemplateForUser,
+} from '@/lib/server/auth';
 import { query, queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { buildMetaTemplateComponents, getConnectedWhatsAppAccount } from '@/lib/server/whatsapp';
 
@@ -23,9 +30,11 @@ export async function GET(request: NextRequest) {
     const whereClauses: string[] = ['t.tenant_id = ?'];
     const whereParams: any[] = [user.tenant_id];
 
-    if (isDepartmentScopedUser(user)) {
-      whereClauses.push('t.created_by = ?');
-      whereParams.push(user.id);
+    const scope = await getManagedScope(user);
+    const creatorVis = buildCreatorVisibilityConditionForIds(scope.visibleUserIds, 't.created_by');
+    if (creatorVis.sql !== '1=1') {
+      whereClauses.push(creatorVis.sql);
+      whereParams.push(...creatorVis.params);
     }
 
     if (category) {

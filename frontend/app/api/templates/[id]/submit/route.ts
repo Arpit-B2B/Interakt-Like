@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireAuth, hasPermission, isDepartmentScopedUser, isAdminUser, sanitizeTemplateForUser } from '@/lib/server/auth';
+import {
+  requireAuth,
+  hasPermission,
+  userCanManageOwnedResource,
+  isAdminUser,
+  sanitizeTemplateForUser,
+} from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { submitMetaMessageTemplate } from '@/lib/server/whatsapp';
 import type { WhatsAppTemplateButton, WhatsAppTemplateHeader } from '@/lib/types';
@@ -35,9 +41,9 @@ export async function POST(
       return NextResponse.json({ message: 'Template not found.' }, { status: 404 });
     }
 
-    if (isDepartmentScopedUser(user) && template.created_by !== user.id) {
+    if (!(await userCanManageOwnedResource(user, template.created_by))) {
       return NextResponse.json(
-        { message: 'Forbidden: You can only submit WhatsApp templates that you created.' },
+        { message: 'Forbidden: You can only submit WhatsApp templates within your team.' },
         { status: 403 }
       );
     }

@@ -33,7 +33,11 @@ interface Props {
   setSearchTerm: (s: string) => void;
   optInFilter?: 'all' | 'opted_in' | 'opted_out' | 'pending';
   setOptInFilter?: (v: 'all' | 'opted_in' | 'opted_out' | 'pending') => void;
+  ownerFilter?: string;
+  setOwnerFilter?: (v: string) => void;
+  filterOptions?: Array<{ value: string; label: string }>;
   isScoped?: boolean;
+  isManager?: boolean;
   canUseCampaigns?: boolean;
   canDeleteContacts?: boolean;
   assignableUsers?: User[];
@@ -49,7 +53,11 @@ export default function ContactList({
   setSearchTerm,
   optInFilter = 'all',
   setOptInFilter,
+  ownerFilter = 'all',
+  setOwnerFilter,
+  filterOptions = [],
   isScoped = false,
+  isManager = false,
   canUseCampaigns = true,
   canDeleteContacts = false,
   assignableUsers = [],
@@ -61,6 +69,8 @@ export default function ContactList({
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const canAllot = (!isScoped || isManager) && assignableUsers.length > 0 && Boolean(onAllotContact);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || !onDeleteContact) return;
@@ -158,6 +168,21 @@ export default function ContactList({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {setOwnerFilter && filterOptions.length > 0 && (
+            <select
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none max-w-[210px]"
+            >
+              <option value="all">All Visible Contacts</option>
+              {filterOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+
           {setOptInFilter && (
             <select
               value={optInFilter}
@@ -199,12 +224,14 @@ export default function ContactList({
         </div>
       </div>
 
-      {/* Scoped Access Info Banner for Sales / Purchase */}
-      {isScoped && (
+      {/* Scoped / Manager Access Info Banner */}
+      {(isScoped || isManager) && (
         <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center gap-2 text-[11px] text-slate-600">
           <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
           <span>
-            Showing only contacts you created/added or that have been allotted to you.
+            {isManager
+              ? 'Manager View: Showing and managing contacts for you and your reporting team.'
+              : 'Showing only contacts you created/added or that have been allotted to you.'}
           </span>
         </div>
       )}
@@ -283,14 +310,15 @@ export default function ContactList({
                     </div>
                   </td>
                   <td className="py-3 px-4">
-                    {!isScoped && assignableUsers.length > 0 && onAllotContact ? (
+                    {canAllot ? (
                       <select
                         value={contact.owner_id ? String(contact.owner_id) : ''}
                         disabled={allottingId === contact.id}
                         onChange={(e) => handleAllotChange(contact.id, e.target.value)}
                         className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[165px]"
                       >
-                        <option value="">Unassigned</option>
+                        {!isScoped && <option value="">Unassigned</option>}
+                        {isScoped && !contact.owner_id && <option value="">Select Member...</option>}
                         {assignableUsers.map((u) => (
                           <option key={u.id} value={u.id}>
                             {u.name}

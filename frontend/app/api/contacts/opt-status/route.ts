@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   requireAuth,
   hasPermission,
-  buildContactVisibilityCondition,
+  getContactVisibilityCondition,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, toIsoString } from '@/lib/server/db';
 
@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
     const allowPhoneSearch = tenantSettings.allow_phone_search !== false;
     const canSearchPhone = hasPermission(user, 'manage_contacts') || allowPhoneSearch;
 
-    const visibility = buildContactVisibilityCondition(user, 'c');
+    const visibility = await getContactVisibilityCondition(user, 'c');
 
     // Summary counts scoped to visible contacts
     const countsRow = await queryOne<any>(
@@ -153,7 +153,7 @@ export async function POST(request: NextRequest) {
 
     const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const placeholders = contactIds.map(() => '?').join(',');
-    const visibility = buildContactVisibilityCondition(user, 'contacts');
+    const visibility = await getContactVisibilityCondition(user, 'contacts');
 
     await execute(
       `UPDATE contacts

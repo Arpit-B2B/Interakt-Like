@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, canAssignChats } from '@/lib/server/auth';
+import { requireAuth, authorizeConversationRouting } from '@/lib/server/auth';
 import { queryOne, execute } from '@/lib/server/db';
 
 export async function POST(
@@ -13,14 +13,6 @@ export async function POST(
     }
 
     const { user } = authOrResponse;
-
-    if (!canAssignChats(user)) {
-      return NextResponse.json(
-        { message: 'Access forbidden. Only System Admin or users with explicit chat assignment permission can assign or reassign conversations.' },
-        { status: 403 }
-      );
-    }
-
     const conversationId = Number(params.id);
     const body = await request.json();
     const { assigned_user_id } = body;
@@ -34,14 +26,33 @@ export async function POST(
       return NextResponse.json({ message: 'Conversation not found.' }, { status: 404 });
     }
 
+    const parsedTargetId =
+      assigned_user_id === null || assigned_user_id === undefined || assigned_user_id === ''
+        ? null
+        : Number(assigned_user_id);
+
+    const routingCheck = await authorizeConversationRouting({
+      user,
+      conversation,
+      targetUserIds: [parsedTargetId],
+      allowNullTarget: false,
+      allowSelfShare: false,
+    });
+    if (!routingCheck.allowed) {
+      return NextResponse.json(
+        { message: routingCheck.error || 'Access forbidden.' },
+        { status: routingCheck.status || 403 }
+      );
+    }
+
     let assignedUser = null;
-    if (assigned_user_id) {
+    if (parsedTargetId) {
       assignedUser = await queryOne<any>(
         `SELECT u.id, u.name, u.email, u.role, u.avatar, tm.id as tm_id, tm.name as tm_name
          FROM users u
          LEFT JOIN teams tm ON u.team_id = tm.id
          WHERE u.id = ? AND u.tenant_id = ?`,
-        [assigned_user_id, user.tenant_id]
+        [parsedTargetId, user.tenant_id]
       );
 
       if (!assignedUser) {
@@ -51,7 +62,7 @@ export async function POST(
 
     await execute(
       'UPDATE conversations SET assigned_user_id = ? WHERE id = ?',
-      [assigned_user_id ?? null, conversation.id]
+      [parsedTargetId ?? null, conversation.id]
     );
 
     return NextResponse.json({

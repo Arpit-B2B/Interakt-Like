@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser, canUserSendCampaigns, canUserManageGroups } from '@/lib/department';
+import { isScopedDepartmentUser, isManagerUser, canUserSendCampaigns, canUserManageGroups } from '@/lib/department';
 import InstallAppButton from '@/components/pwa/InstallAppButton';
 import {
   LayoutDashboard,
@@ -69,12 +69,14 @@ export default function Sidebar({
   );
 
   const isScoped = isScopedDepartmentUser(user);
+  const isManager = isManagerUser(user);
   const canUseCampaigns = canUserSendCampaigns(user);
   const canUseGroups = canUserManageGroups(user);
   const canManageSettings =
     !isScoped && (user?.role === 'System Admin' || user?.permissions?.includes('manage_settings'));
   const canManageTeam =
-    !isScoped && (user?.role === 'System Admin' || user?.permissions?.includes('manage_team'));
+    isManager ||
+    (!isScoped && (user?.role === 'System Admin' || user?.permissions?.includes('manage_team')));
 
   const prevPathnameRef = useRef(pathname);
   useEffect(() => {

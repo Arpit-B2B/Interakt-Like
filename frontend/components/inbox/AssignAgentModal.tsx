@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/apiClient';
 import { User, Team } from '@/lib/types';
+import { useAuth } from '@/context/AuthContext';
+import { isAdminUser, isScopedDepartmentUser } from '@/lib/department';
 import ModalPortal from '@/components/ui/ModalPortal';
 import { X, UserCheck, Check, Search, ArrowRight, UserX } from 'lucide-react';
 
@@ -23,6 +25,10 @@ export default function AssignAgentModal({
   currentAssignedName,
   onAssigned,
 }: Props) {
+  const { user } = useAuth();
+  const canUnassignToAdminQueue =
+    isAdminUser(user) ||
+    (!isScopedDepartmentUser(user) && Boolean(user?.permissions?.includes('assign_chats')));
   const [users, setUsers] = useState<User[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [search, setSearch] = useState('');
@@ -129,34 +135,36 @@ export default function AssignAgentModal({
             </div>
           )}
 
-          {/* Option: Unassign back to Admin Queue */}
-          <button
-            type="button"
-            disabled={savingId !== null}
-            onClick={() => handleAssign(null)}
-            className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between group ${
-              !currentAssignedId
-                ? 'bg-amber-50 border-amber-300 text-amber-900'
-                : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                <UserX className="w-4 h-4" />
+          {/* Option: Unassign back to Admin Queue (Admin / Ops Head only) */}
+          {canUnassignToAdminQueue && (
+            <button
+              type="button"
+              disabled={savingId !== null}
+              onClick={() => handleAssign(null)}
+              className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between group ${
+                !currentAssignedId
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <UserX className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-slate-900">Unassigned (Admin / Lead Queue)</div>
+                  <div className="text-[10px] text-slate-500">Visible to Admins and Operations Head only</div>
+                </div>
               </div>
-              <div>
-                <div className="text-xs font-bold text-slate-900">Unassigned (Admin / Lead Queue)</div>
-                <div className="text-[10px] text-slate-500">Visible to Admins and Line Managers only</div>
-              </div>
-            </div>
-            {!currentAssignedId ? (
-              <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
-                Current
-              </span>
-            ) : (
-              <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-slate-600" />
-            )}
-          </button>
+              {!currentAssignedId ? (
+                <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+                  Current
+                </span>
+              ) : (
+                <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-slate-600" />
+              )}
+            </button>
+          )}
 
           <div className="pt-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider px-1">
             Agents & Line Managers

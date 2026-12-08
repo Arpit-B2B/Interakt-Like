@@ -39,6 +39,9 @@ interface Props {
   setSearchTerm: (s: string) => void;
   statusFilter: string;
   setStatusFilter: (s: string) => void;
+  teamFilter?: string;
+  setTeamFilter?: (v: string) => void;
+  filterOptions?: Array<{ value: string; label: string }>;
   onDeleteCampaign: (c: Campaign) => void;
   onSendNow: (c: Campaign) => void;
 }
@@ -51,6 +54,9 @@ export default function CampaignList({
   setSearchTerm,
   statusFilter,
   setStatusFilter,
+  teamFilter = 'all',
+  setTeamFilter,
+  filterOptions = [],
   onDeleteCampaign,
   onSendNow,
 }: Props) {
@@ -150,6 +156,21 @@ export default function CampaignList({
             ))}
           </div>
 
+          {setTeamFilter && filterOptions.length > 0 && (
+            <select
+              value={teamFilter}
+              onChange={(e) => setTeamFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none max-w-[210px]"
+            >
+              <option value="all">All Visible Campaigns</option>
+              {filterOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+
           {/* View Switcher Toggle: Table vs Cards */}
           <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-bold shrink-0">
             <button
@@ -246,6 +267,11 @@ export default function CampaignList({
                         {c.description && (
                           <div className="text-[10px] text-slate-400 font-normal truncate max-w-[200px]">
                             {c.description}
+                          </div>
+                        )}
+                        {c.creator?.name && (
+                          <div className="text-[10px] text-slate-500 font-medium mt-0.5">
+                            By: <span className="text-slate-700 font-semibold">{c.creator.name}</span>
                           </div>
                         )}
                       </td>
@@ -439,6 +465,13 @@ export default function CampaignList({
                       </span>
                       <span className="font-bold text-slate-900">{c.total_recipients} contacts</span>
                     </div>
+
+                    {c.creator?.name && (
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span>Created By</span>
+                        <span className="font-semibold text-slate-800">{c.creator.name}</span>
+                      </div>
+                    )}
                   </div>
 
                   {c.status === 'completed' || c.sent_count > 0 ? (

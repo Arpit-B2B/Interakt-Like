@@ -3,11 +3,12 @@ import {
   requireAuth,
   hasPermission,
   isSystemAdmin,
-  isDepartmentScopedUser,
+  resolveAllowedContactOwnerId,
   userCanAccessContact,
 } from '@/lib/server/auth';
 import { query, queryOne, execute, withTransaction, toIsoString } from '@/lib/server/db';
 import { normalizePhone, findExistingContactByPhone } from '@/lib/server/contacts';
+import { toUtcSqlDatetime } from '@/lib/timezone';
 
 export const dynamic = 'force-dynamic';
 
@@ -116,27 +117,19 @@ export async function PUT(
     }
 
     const { name, phone, email, company, location, status, lead_score, lead_category, owner_id, tag_ids } = body;
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const scopedUser = isDepartmentScopedUser(user);
-
-    let nextOwnerId = contact.owner_id;
-    if (!scopedUser && owner_id !== undefined) {
-      if (owner_id === null || owner_id === '') {
-        nextOwnerId = null;
-      } else {
-        const targetOwner = await queryOne<{ id: number }>(
-          'SELECT id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1',
-          [Number(owner_id), user.tenant_id]
-        );
-        if (!targetOwner) {
-          return NextResponse.json(
-            { message: 'Selected allotted user was not found in this workspace.' },
-            { status: 422 }
-          );
-        }
-        nextOwnerId = targetOwner.id;
-      }
+    const nowStr = toUtcSqlDatetime();
+    const ownerResolution = await resolveAllowedContactOwnerId(
+      user,
+      owner_id,
+      contact.owner_id ?? null
+    );
+    if (ownerResolution.error) {
+      return NextResponse.json(
+        { message: ownerResolution.error },
+        { status: ownerResolution.status || 422 }
+      );
     }
+    const nextOwnerId = ownerResolution.ownerId;
 
     let normalizedPhone: string | null = null;
     if (phone !== undefined && phone !== null && phone !== '') {
