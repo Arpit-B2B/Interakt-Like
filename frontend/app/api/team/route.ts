@@ -50,13 +50,8 @@ export async function GET(request: Request) {
       }
     } else if (!adminUser) {
       if (scope.isManager && scope.visibleUserIds && scope.visibleUserIds.length > 0) {
-        if (scopedUser) {
-          usersWhereSql += ` AND u.id IN (${scope.visibleUserIds.map(() => '?').join(',')})`;
-          usersParams.push(...scope.visibleUserIds);
-        } else {
-          // Operations Head views all non-System-Admin users across teams
-          usersWhereSql += " AND LOWER(COALESCE(primary_role.name, r.name, u.role)) != 'system admin'";
-        }
+        usersWhereSql += ` AND u.id IN (${scope.visibleUserIds.map(() => '?').join(',')})`;
+        usersParams.push(...scope.visibleUserIds);
       } else if (scopedUser) {
         if (deptTeamId) {
           usersWhereSql += " AND u.team_id = ? AND LOWER(COALESCE(primary_role.name, r.name, u.role)) != 'system admin'";

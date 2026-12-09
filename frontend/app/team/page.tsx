@@ -6,13 +6,15 @@ import TeamList from '@/components/team/TeamList';
 import { api } from '@/lib/apiClient';
 import { User } from '@/lib/types';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser, isManagerUser } from '@/lib/department';
+import { isScopedDepartmentUser, isManagerUser, isAdminUser } from '@/lib/department';
 
 export default function TeamPage() {
-  const { user } = useAuth();
+  const { user, isLoading } = useAuth();
   const isScoped = isScopedDepartmentUser(user);
   const isManager = isManagerUser(user);
-  const isReadOnlyDirectory = isScoped && !isManager;
+  const isAdmin = isAdminUser(user);
+  const canViewTeam =
+    isAdmin || isManager || (!isScoped && Boolean(user?.permissions?.includes('manage_team')));
   const [members, setMembers] = useState<User[]>([]);
 
   const fetchTeam = async () => {
@@ -26,21 +28,30 @@ export default function TeamPage() {
   };
 
   useEffect(() => {
-    fetchTeam();
-  }, []);
+    if (!isLoading && user && canViewTeam) {
+      fetchTeam();
+    }
+  }, [isLoading, user, canViewTeam]);
 
   return (
     <AppLayout
-      title={isReadOnlyDirectory ? 'My Team Directory' : 'Team Management'}
+      title="Team Management"
       subtitle={
-        isReadOnlyDirectory
-          ? 'View members in your department (read-only)'
-          : isManager
-          ? 'Manage members, reporting managers, and roles inside your team'
-          : 'Manage Sales, Purchase, and Admin departments, members, roles, and access'
+        isManager
+          ? 'Manager View: Manage your team members and reporting hierarchy'
+          : 'Admin & Manager View: Manage workspace leadership, managers, and teams'
       }
     >
-      <TeamList members={members} onRefresh={fetchTeam} />
+      {!isLoading && user && !canViewTeam ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2 shadow-sm">
+          <h3 className="text-sm font-bold text-slate-900">Access Restricted</h3>
+          <p className="text-xs text-slate-500">
+            Team view is available only for Admins and Managers.
+          </p>
+        </div>
+      ) : (
+        <TeamList members={members} onRefresh={fetchTeam} />
+      )}
     </AppLayout>
   );
 }

@@ -65,7 +65,7 @@ export async function PUT(
       );
     }
 
-    if (scopedUser && !scope.subordinateIds.includes(targetUser.id)) {
+    if (!adminUser && !scope.subordinateIds.includes(targetUser.id)) {
       return NextResponse.json(
         { message: 'Forbidden: You can only edit members within your managed team.' },
         { status: 403 }
@@ -318,7 +318,7 @@ export async function DELETE(
       );
     }
 
-    if (scopedUser && !scope.subordinateIds.includes(targetUser.id)) {
+    if (!adminUser && !scope.subordinateIds.includes(targetUser.id)) {
       return NextResponse.json(
         { message: 'Forbidden: You can only remove members within your managed team.' },
         { status: 403 }

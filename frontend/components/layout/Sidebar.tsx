@@ -194,12 +194,16 @@ export default function Sidebar({
       icon: FileCode,
       active: pathname.startsWith('/templates'),
     },
-    {
-      href: '/team',
-      label: canManageTeam ? 'Team' : 'Team Directory',
-      icon: UserCheck,
-      active: pathname.startsWith('/team'),
-    },
+    ...(canManageTeam
+      ? [
+          {
+            href: '/team',
+            label: 'Team',
+            icon: UserCheck,
+            active: pathname.startsWith('/team'),
+          },
+        ]
+      : []),
     {
       href: '/settings',
       label: canManageSettings ? 'Settings' : 'My Profile',

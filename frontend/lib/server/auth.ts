@@ -752,8 +752,10 @@ async function collectTreeSubordinates(
     if (isManagerExemptRole(u.role)) continue;
 
     const isDirectReport = u.manager_id !== null && Number(u.manager_id) === Number(rootUserId);
-    const isInLedTeam = u.team_id !== null && ledTeamIds.has(Number(u.team_id));
-    const matchesDeptRole = targetRoleSet.has(String(u.role || '').trim().toLowerCase());
+    // Team-leader & role fallbacks apply ONLY when a user has no explicit manager_id assigned
+    const hasExplicitManager = u.manager_id !== null && Number(u.manager_id) > 0;
+    const isInLedTeam = !hasExplicitManager && u.team_id !== null && ledTeamIds.has(Number(u.team_id));
+    const matchesDeptRole = !hasExplicitManager && targetRoleSet.has(String(u.role || '').trim().toLowerCase());
 
     if (isDirectReport || isInLedTeam || matchesDeptRole) {
       subordinatesMap.set(uid, toSub(u));

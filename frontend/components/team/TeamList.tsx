@@ -13,8 +13,10 @@ import {
   buildManagerViewFilterOptions,
 } from '@/lib/department';
 import ModalPortal from '@/components/ui/ModalPortal';
+import ImportUsersModal from '@/components/team/ImportUsersModal';
 import {
   UserPlus,
+  Upload,
   Shield,
   UserCheck,
   Mail,
@@ -54,6 +56,7 @@ export default function TeamList({ members, onRefresh }: Props) {
         user?.permissions?.includes('manage_roles')));
   const canManage = canManageGlobal || isManager;
   const canToggleCampaignAccess = canUserManageCampaignAccess(user);
+  const canBulkImportUsers = user?.role === 'System Admin';
 
   const [activeTab, setActiveTab] = useState<'members' | 'departments'>('members');
   const [teams, setTeams] = useState<Team[]>([]);
@@ -65,6 +68,7 @@ export default function TeamList({ members, onRefresh }: Props) {
 
   // Add Member Modal State
   const [showMemberModal, setShowMemberModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [memberName, setMemberName] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
   const [memberPassword, setMemberPassword] = useState('');
@@ -525,6 +529,252 @@ export default function TeamList({ members, onRefresh }: Props) {
     );
   });
 
+  // Group visible members strictly Admin-wise and Manager-wise
+  const adminLeadershipMembers = canManageGlobal
+    ? filteredMembers.filter((m) => isManagerExemptRole(m.role))
+    : [];
+
+  const managedMemberPool = canManageGlobal
+    ? filteredMembers.filter((m) => !isManagerExemptRole(m.role))
+    : filteredMembers;
+
+  const managerGroupsMap = new Map<
+    number,
+    { manager: { id: number; name: string; role?: string; teamName?: string | null }; list: User[] }
+  >();
+  const unassignedManagerMembers: User[] = [];
+
+  for (const m of managedMemberPool) {
+    // Non-global manager shouldn't show their own manager row as "another manager's report"; show self in header
+    if (!canManageGlobal && m.id === user?.id) {
+      continue;
+    }
+    if (m.manager_id) {
+      const existingGroup = managerGroupsMap.get(m.manager_id);
+      if (existingGroup) {
+        existingGroup.list.push(m);
+      } else {
+        const mgrFull = members.find((u) => u.id === m.manager_id);
+        managerGroupsMap.set(m.manager_id, {
+          manager: {
+            id: m.manager_id,
+            name: mgrFull?.name || m.manager?.name || `Manager #${m.manager_id}`,
+            role: mgrFull?.role || m.manager?.role,
+            teamName: mgrFull?.team?.name || null,
+          },
+          list: [m],
+        });
+      }
+    } else {
+      unassignedManagerMembers.push(m);
+    }
+  }
+
+  if (!canManageGlobal && isManager && user?.id && !managerGroupsMap.has(user.id)) {
+    managerGroupsMap.set(user.id, {
+      manager: {
+        id: user.id,
+        name: user.name,
+        role: user.role,
+        teamName: user.team?.name || null,
+      },
+      list: [],
+    });
+  }
+
+  const managerGroups = Array.from(managerGroupsMap.values()).sort((a, b) =>
+    a.manager.name.localeCompare(b.manager.name)
+  );
+
+  const renderMemberRow = (m: User) => {
+    const isLeader = m.led_teams && m.led_teams.length > 0;
+
+    return (
+      <div
+        key={m.id}
+        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 transition"
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-slate-800 text-white font-bold flex items-center justify-center text-xs border border-slate-700 shrink-0">
+            {m.name.charAt(0)}
+          </div>
+          <div className="min-w-0">
+            <div className="font-bold text-slate-900 text-xs truncate">{m.name}</div>
+
+            <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-1 flex-wrap">
+              <span className="flex items-center gap-1">
+                <Mail className="w-3 h-3 text-slate-400" />
+                <span>{m.email}</span>
+              </span>
+              {m.phone && (
+                <span className="flex items-center gap-1 font-mono">
+                  <Phone className="w-3 h-3 text-slate-400" />
+                  <span>{m.phone}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize ${
+                  m.role.toLowerCase().includes('admin')
+                    ? 'bg-purple-100 text-purple-800 border-purple-200'
+                    : m.role.toLowerCase().includes('operations')
+                    ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
+                    : m.role.toLowerCase().includes('lm') || m.role.toLowerCase().includes('manager')
+                    ? 'bg-blue-100 text-blue-800 border-blue-200'
+                    : m.role.toLowerCase().includes('sales')
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : m.role.toLowerCase().includes('purchase')
+                    ? 'bg-teal-100 text-teal-800 border-teal-200'
+                    : 'bg-slate-100 text-slate-800 border-slate-200'
+                }`}
+              >
+                Role: {m.role.replace('_', ' ')}
+              </span>
+
+              {isLeader && (
+                <span
+                  title={`Leads: ${m.led_teams!.map((t) => t.name).join(', ')}`}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200"
+                >
+                  <Crown className="w-3 h-3 text-amber-600" />
+                  <span>Team Leader</span>
+                </span>
+              )}
+
+              {m.team ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                  <Building2 className="w-3 h-3 text-slate-500" />
+                  <span>Dept: {m.team.name}</span>
+                </span>
+              ) : (
+                <span className="text-[10px] text-slate-400 font-medium italic">
+                  No Department
+                </span>
+              )}
+
+              {!isManagerExemptRole(m.role) &&
+                (m.manager ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                    <UserCheck className="w-3 h-3 text-sky-600" />
+                    <span>Manager: {m.manager.name}</span>
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-amber-600 font-medium italic">
+                    No Manager Assigned
+                  </span>
+                ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center flex-wrap gap-2 self-end sm:self-center">
+          {(() => {
+            const roleAllowsCampaigns =
+              m.role === 'System Admin' || Boolean(m.permissions?.includes('manage_campaigns'));
+            const userToggleOn =
+              m.can_send_campaigns !== false && (m.can_send_campaigns as any) !== 0;
+
+            if (canToggleCampaignAccess) {
+              if (m.role === 'System Admin') {
+                return (
+                  <span
+                    className="px-2.5 py-1 rounded-full text-[10px] font-bold border bg-purple-50 text-purple-700 border-purple-200 inline-flex items-center gap-1"
+                    title="System Admin always has Campaigns and Contact Groups enabled"
+                  >
+                    <Megaphone className="w-3 h-3" />
+                    <span>Campaigns: Always On</span>
+                  </span>
+                );
+              }
+
+              const pillClass = !userToggleOn
+                ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                : !roleAllowsCampaigns
+                  ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                  : 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100';
+
+              const pillLabel =
+                togglingCampaignId === m.id
+                  ? 'Updating...'
+                  : !userToggleOn
+                    ? 'Campaigns: Off'
+                    : !roleAllowsCampaigns
+                      ? 'Campaigns: Off (Role)'
+                      : 'Campaigns: On';
+
+              const pillTitle = !userToggleOn
+                ? 'Click to enable user campaign override'
+                : !roleAllowsCampaigns
+                  ? `Role "${m.role}" does not have Create & Manage Campaigns permission in Settings -> Roles & Permissions. Click to toggle user override.`
+                  : 'Click to disable Campaigns and Contact Groups for this user';
+
+              return (
+                <button
+                  type="button"
+                  onClick={() => handleToggleCampaignAccess(m)}
+                  disabled={togglingCampaignId === m.id}
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-60 ${pillClass}`}
+                  title={pillTitle}
+                >
+                  <Megaphone className="w-3 h-3" />
+                  <span>{pillLabel}</span>
+                </button>
+              );
+            }
+
+            if (!userToggleOn || !roleAllowsCampaigns) {
+              return (
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold border bg-rose-50 text-rose-700 border-rose-200 inline-flex items-center gap-1">
+                  <Megaphone className="w-3 h-3" />
+                  <span>Campaigns: Off</span>
+                </span>
+              );
+            }
+
+            return null;
+          })()}
+
+          <span
+            className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+              m.status === 'active'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-slate-100 text-slate-500 border-slate-200'
+            }`}
+          >
+            {m.status === 'active' ? 'Active' : 'Inactive'}
+          </span>
+
+          {canManage && (canManageGlobal || m.id !== user?.id) && (
+            <div className="flex items-center gap-1.5 ml-1">
+              <button
+                type="button"
+                onClick={() => openEditMemberModal(m)}
+                className="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition border border-slate-200 shadow-sm"
+                title="Edit Member Details & Role"
+              >
+                <Edit2 className="w-3 h-3 text-slate-500" />
+                <span>Edit</span>
+              </button>
+
+              {m.id !== user?.id && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteMember(m.id, m.name)}
+                  className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                  title="Remove Member"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
       {notice && (
@@ -607,6 +857,17 @@ export default function TeamList({ members, onRefresh }: Props) {
             </div>
           )}
 
+          {canBulkImportUsers && activeTab === 'members' && (
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5 text-slate-500" />
+              <span>Bulk Import</span>
+            </button>
+          )}
+
           {canManage && activeTab === 'members' && (
             <button
               onClick={() => {
@@ -651,13 +912,13 @@ export default function TeamList({ members, onRefresh }: Props) {
                   className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
-              {managerFilterOptions.length > 0 && (
+              {managerFilterOptions.length > 1 && (
                 <select
                   value={managerViewFilter}
                   onChange={(e) => setManagerViewFilter(e.target.value)}
                   className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 >
-                  <option value="all">All Team Members</option>
+                  <option value="all">All Teams (Admin &amp; Manager View)</option>
                   {managerFilterOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
@@ -671,201 +932,111 @@ export default function TeamList({ members, onRefresh }: Props) {
             </span>
           </div>
 
-          <div className="divide-y divide-slate-100">
+          <div className="p-4 space-y-4">
             {filteredMembers.length === 0 ? (
               <div className="p-8 text-center text-slate-400 text-xs">
                 No team members matching your search.
               </div>
             ) : (
-              filteredMembers.map((m) => {
-                const isLeader = m.led_teams && m.led_teams.length > 0;
-
-                return (
-                  <div
-                    key={m.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 transition"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-slate-800 text-white font-bold flex items-center justify-center text-xs border border-slate-700 shrink-0">
-                        {m.name.charAt(0)}
+              <>
+                {/* Admin & Top-Level Leadership Group (Admin View only) */}
+                {adminLeadershipMembers.length > 0 && (
+                  <div className="rounded-xl border border-purple-200/80 overflow-hidden bg-white">
+                    <div className="px-4 py-2.5 bg-purple-50/80 border-b border-purple-200/70 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-purple-700 shrink-0" />
+                        <span className="font-bold text-xs text-purple-950">
+                          Admin &amp; Top-Level Leadership
+                        </span>
                       </div>
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-900 text-xs truncate">{m.name}</div>
-
-                        <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-1 flex-wrap">
-                          <span className="flex items-center gap-1">
-                            <Mail className="w-3 h-3 text-slate-400" />
-                            <span>{m.email}</span>
-                          </span>
-                          {m.phone && (
-                            <span className="flex items-center gap-1 font-mono">
-                              <Phone className="w-3 h-3 text-slate-400" />
-                              <span>{m.phone}</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize ${
-                              m.role.toLowerCase().includes('admin')
-                                ? 'bg-purple-100 text-purple-800 border-purple-200'
-                                : m.role.toLowerCase().includes('operations')
-                                ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
-                                : m.role.toLowerCase().includes('lm') || m.role.toLowerCase().includes('manager')
-                                ? 'bg-blue-100 text-blue-800 border-blue-200'
-                                : m.role.toLowerCase().includes('sales')
-                                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                                : m.role.toLowerCase().includes('purchase')
-                                ? 'bg-teal-100 text-teal-800 border-teal-200'
-                                : 'bg-slate-100 text-slate-800 border-slate-200'
-                            }`}
-                          >
-                            Role: {m.role.replace('_', ' ')}
-                          </span>
-
-                          {isLeader && (
-                            <span
-                              title={`Leads: ${m.led_teams!.map((t) => t.name).join(', ')}`}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200"
-                            >
-                              <Crown className="w-3 h-3 text-amber-600" />
-                              <span>Team Leader</span>
-                            </span>
-                          )}
-
-                          {m.team ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                              <Building2 className="w-3 h-3 text-slate-500" />
-                              <span>Dept: {m.team.name}</span>
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-slate-400 font-medium italic">
-                              No Department
-                            </span>
-                          )}
-
-                          {!isManagerExemptRole(m.role) &&
-                            (m.manager ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
-                                <UserCheck className="w-3 h-3 text-sky-600" />
-                                <span>Manager: {m.manager.name}</span>
-                              </span>
-                            ) : (
-                              <span className="text-[10px] text-amber-600 font-medium italic">
-                                No Manager Assigned
-                              </span>
-                            ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center flex-wrap gap-2 self-end sm:self-center">
-                      {(() => {
-                        const roleAllowsCampaigns =
-                          m.role === 'System Admin' ||
-                          Boolean(m.permissions?.includes('manage_campaigns'));
-                        const userToggleOn =
-                          m.can_send_campaigns !== false && (m.can_send_campaigns as any) !== 0;
-
-                        if (canToggleCampaignAccess) {
-                          if (m.role === 'System Admin') {
-                            return (
-                              <span
-                                className="px-2.5 py-1 rounded-full text-[10px] font-bold border bg-purple-50 text-purple-700 border-purple-200 inline-flex items-center gap-1"
-                                title="System Admin always has Campaigns and Contact Groups enabled"
-                              >
-                                <Megaphone className="w-3 h-3" />
-                                <span>Campaigns: Always On</span>
-                              </span>
-                            );
-                          }
-
-                          const pillClass = !userToggleOn
-                            ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                            : !roleAllowsCampaigns
-                              ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                              : 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100';
-
-                          const pillLabel =
-                            togglingCampaignId === m.id
-                              ? 'Updating...'
-                              : !userToggleOn
-                                ? 'Campaigns: Off'
-                                : !roleAllowsCampaigns
-                                  ? 'Campaigns: Off (Role)'
-                                  : 'Campaigns: On';
-
-                          const pillTitle = !userToggleOn
-                            ? 'Click to enable user campaign override'
-                            : !roleAllowsCampaigns
-                              ? `Role "${m.role}" does not have Create & Manage Campaigns permission in Settings -> Roles & Permissions. Click to toggle user override.`
-                              : 'Click to disable Campaigns and Contact Groups for this user';
-
-                          return (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleCampaignAccess(m)}
-                              disabled={togglingCampaignId === m.id}
-                              className={`px-2.5 py-1 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-60 ${pillClass}`}
-                              title={pillTitle}
-                            >
-                              <Megaphone className="w-3 h-3" />
-                              <span>{pillLabel}</span>
-                            </button>
-                          );
-                        }
-
-                        if (!userToggleOn || !roleAllowsCampaigns) {
-                          return (
-                            <span className="px-2.5 py-1 rounded-full text-[10px] font-bold border bg-rose-50 text-rose-700 border-rose-200 inline-flex items-center gap-1">
-                              <Megaphone className="w-3 h-3" />
-                              <span>Campaigns: Off</span>
-                            </span>
-                          );
-                        }
-
-                        return null;
-                      })()}
-
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-                          m.status === 'active'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}
-                      >
-                        {m.status === 'active' ? 'Active' : 'Inactive'}
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-purple-800 border border-purple-200">
+                        {adminLeadershipMembers.length} member
+                        {adminLeadershipMembers.length === 1 ? '' : 's'}
                       </span>
-
-                      {canManage && (canManageGlobal || m.id !== user?.id) && (
-                        <div className="flex items-center gap-1.5 ml-1">
-                          <button
-                            type="button"
-                            onClick={() => openEditMemberModal(m)}
-                            className="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition border border-slate-200 shadow-sm"
-                            title="Edit Member Details & Role"
-                          >
-                            <Edit2 className="w-3 h-3 text-slate-500" />
-                            <span>Edit</span>
-                          </button>
-
-                          {m.id !== user?.id && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteMember(m.id, m.name)}
-                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                              title="Remove Member"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )}
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {adminLeadershipMembers.map((m) => renderMemberRow(m))}
                     </div>
                   </div>
-                );
-              })
+                )}
+
+                {/* Manager-Wise Team Sections */}
+                {managerGroups.map(({ manager: mgr, list }) => (
+                  <div
+                    key={mgr.id}
+                    className="rounded-xl border border-slate-200 overflow-hidden bg-white"
+                  >
+                    <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <UserCheck className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span className="font-bold text-xs text-slate-900">
+                          {mgr.id === user?.id ? `My Team (${mgr.name})` : `${mgr.name}'s Team`}
+                        </span>
+                        {mgr.role && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                            {mgr.role}
+                          </span>
+                        )}
+                        {mgr.teamName && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                            {mgr.teamName}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-700 border border-slate-200">
+                          {list.length} member{list.length === 1 ? '' : 's'}
+                        </span>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRoleMode('existing');
+                              setMemberManagerId(String(mgr.id));
+                              setShowMemberModal(true);
+                            }}
+                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Member</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {list.length === 0 ? (
+                      <div className="p-4 text-center text-[11px] text-slate-400">
+                        No team members reporting to {mgr.name} yet.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {list.map((m) => renderMemberRow(m))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {unassignedManagerMembers.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 overflow-hidden bg-white">
+                    <div className="px-4 py-2.5 bg-amber-50/70 border-b border-amber-200 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span className="font-bold text-xs text-amber-900">
+                          Unassigned Manager
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-amber-800 border border-amber-200">
+                        {unassignedManagerMembers.length} member
+                        {unassignedManagerMembers.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {unassignedManagerMembers.map((m) => renderMemberRow(m))}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1021,6 +1192,18 @@ export default function TeamList({ members, onRefresh }: Props) {
             </div>
           )}
         </div>
+      )}
+
+      {canBulkImportUsers && (
+        <ImportUsersModal
+          isOpen={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          onSuccess={() => {
+            onRefresh();
+            fetchTeams();
+            fetchRolesAndPerms();
+          }}
+        />
       )}
 
       {/* MODAL 1: Add Team Member & Configure Role */}
