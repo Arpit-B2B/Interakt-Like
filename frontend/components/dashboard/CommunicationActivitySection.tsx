@@ -283,8 +283,9 @@ export default function CommunicationActivitySection({
                     </div>
                     <div className="truncate">
                       <div className="text-xs font-bold text-slate-900 truncate">{agent.name}</div>
-                      <div className="text-[10px] text-slate-500 capitalize">
+                      <div className="text-[10px] text-slate-500 capitalize truncate">
                         Role: {agent.role.replace('_', ' ')}
+                        {agent.manager_name ? ` · Mgr: ${agent.manager_name}` : ''}
                       </div>
                     </div>
                   </div>

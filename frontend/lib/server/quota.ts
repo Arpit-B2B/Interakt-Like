@@ -181,8 +181,20 @@ async function fetchMetaPhoneQuota(tenantId: number): Promise<{
 
 async function queryPeriodLeaderboard(
   tenantId: number,
-  startUtc: string
+  startUtc: string,
+  userIds?: number[] | null
 ): Promise<QuotaLeaderboardEntry[]> {
+  if (Array.isArray(userIds) && userIds.length === 0) {
+    return [];
+  }
+  const hasUserFilter = Array.isArray(userIds) && userIds.length > 0;
+  const userFilterSql = hasUserFilter
+    ? `AND u.id IN (${userIds.map(() => '?').join(',')})`
+    : '';
+  const queryParams = hasUserFilter
+    ? [tenantId, startUtc, tenantId, ...userIds]
+    : [tenantId, startUtc, tenantId];
+
   const rows = await query<any>(
     `SELECT
        u.id,
@@ -212,10 +224,10 @@ async function queryPeriodLeaderboard(
          AND m.created_at >= ?
        GROUP BY m.sender_id
      ) stats ON stats.sender_id = u.id
-     WHERE u.tenant_id = ? AND u.status = 'active'
+     WHERE u.tenant_id = ? AND u.status = 'active' ${userFilterSql}
      ORDER BY total_sent DESC, unique_quota_used DESC, u.name ASC
      LIMIT 10`,
-    [tenantId, startUtc, tenantId]
+    queryParams
   );
 
   return rows.map((row: any) => ({
@@ -235,17 +247,26 @@ export async function getDashboardQuotaAndUsage(params: {
   tenantId: number;
   timeZone?: string | null;
   includeLeaderboard: boolean;
+  userIds?: number[] | null;
 }): Promise<{
   quota: QuotaInfo;
   quota_leaderboard?: QuotaLeaderboard;
 }> {
-  const { tenantId, timeZone, includeLeaderboard } = params;
+  const { tenantId, includeLeaderboard, userIds = null } = params;
 
   const rolling24hStartUtc = toUtcSqlDatetime(new Date(Date.now() - 24 * 60 * 60 * 1000));
-
   const dayStartUtc = getTimezonePeriodStartUtc(APP_TIMEZONE, 'day');
 
-  const [meta, rollingRow, todayRow] = await Promise.all([
+  const isFiltered = Array.isArray(userIds);
+  const emptyFiltered = isFiltered && userIds.length === 0;
+  const senderFilterSql =
+    isFiltered && !emptyFiltered
+      ? `AND (m.sender_id IN (${userIds.map(() => '?').join(',')}) OR (m.sender_id IS NULL AND c.assigned_user_id IN (${userIds.map(() => '?').join(',')})))`
+      : '';
+  const senderFilterParams =
+    isFiltered && !emptyFiltered ? [...userIds, ...userIds] : [];
+
+  const [meta, rollingRow, scopedTemplatesRow, todayRow] = await Promise.all([
     fetchMetaPhoneQuota(tenantId),
     queryOne<{ unique_conversations: number; total_templates: number }>(
       `SELECT
@@ -260,20 +281,44 @@ export async function getDashboardQuotaAndUsage(params: {
          AND m.created_at >= ?`,
       [tenantId, rolling24hStartUtc]
     ),
-    queryOne<{ count: number }>(
-      `SELECT COUNT(*) AS count
-       FROM messages m
-       WHERE m.tenant_id = ?
-         AND m.direction = 'outbound'
-         AND m.is_internal_note = 0
-         AND (m.status IS NULL OR m.status != 'failed')
-         AND m.created_at >= ?`,
-      [tenantId, dayStartUtc]
-    ),
+    isFiltered
+      ? emptyFiltered
+        ? Promise.resolve({ total_templates: 0 })
+        : queryOne<{ total_templates: number }>(
+            `SELECT COUNT(*) AS total_templates
+             FROM messages m
+             LEFT JOIN conversations c ON m.conversation_id = c.id
+             WHERE m.tenant_id = ?
+               AND m.direction = 'outbound'
+               AND m.is_internal_note = 0
+               AND m.message_type = 'template'
+               AND (m.status IS NULL OR m.status != 'failed')
+               AND m.created_at >= ?
+               ${senderFilterSql}`,
+            [tenantId, rolling24hStartUtc, ...senderFilterParams]
+          )
+      : Promise.resolve(null),
+    emptyFiltered
+      ? Promise.resolve({ count: 0 })
+      : queryOne<{ count: number }>(
+          `SELECT COUNT(*) AS count
+           FROM messages m
+           LEFT JOIN conversations c ON m.conversation_id = c.id
+           WHERE m.tenant_id = ?
+             AND m.direction = 'outbound'
+             AND m.is_internal_note = 0
+             AND (m.status IS NULL OR m.status != 'failed')
+             AND m.created_at >= ?
+             ${senderFilterSql}`,
+          [tenantId, dayStartUtc, ...senderFilterParams]
+        ),
   ]);
 
   const used24h = Number(rollingRow?.unique_conversations || 0);
-  const templatesSent24h = Number(rollingRow?.total_templates || 0);
+  const templatesSent24h =
+    scopedTemplatesRow !== null
+      ? Number(scopedTemplatesRow?.total_templates || 0)
+      : Number(rollingRow?.total_templates || 0);
   const outboundToday = Number(todayRow?.count || 0);
 
   const remaining24h = meta.isUnlimited
@@ -305,9 +350,9 @@ export async function getDashboardQuotaAndUsage(params: {
   const yearStartUtc = getTimezonePeriodStartUtc(APP_TIMEZONE, 'year');
 
   const [day, month, year] = await Promise.all([
-    queryPeriodLeaderboard(tenantId, dayStartUtc),
-    queryPeriodLeaderboard(tenantId, monthStartUtc),
-    queryPeriodLeaderboard(tenantId, yearStartUtc),
+    queryPeriodLeaderboard(tenantId, dayStartUtc, userIds),
+    queryPeriodLeaderboard(tenantId, monthStartUtc, userIds),
+    queryPeriodLeaderboard(tenantId, yearStartUtc, userIds),
   ]);
 
   return {

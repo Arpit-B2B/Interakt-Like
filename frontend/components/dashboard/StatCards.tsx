@@ -21,6 +21,7 @@ interface Props {
 export default function StatCards({ stats }: Props) {
   if (!stats) return null;
 
+  const isFilteredScope = Boolean(stats.scope && stats.scope.mode !== 'all');
   const comm = stats.communication || {
     open_chats: stats.conversations.active,
     unread_chats: stats.conversations.unread,
@@ -43,18 +44,31 @@ export default function StatCards({ stats }: Props) {
       border: 'border-emerald-100',
       href: '/inbox?filter=open',
     },
-    {
-      label: 'Unassigned Queue',
-      value: comm.unassigned_chats,
-      sub: comm.unassigned_chats > 0 ? 'Needs agent routing' : 'All conversations assigned',
-      icon: UserX,
-      color: 'amber',
-      bg: 'bg-amber-50',
-      text: 'text-amber-600',
-      border: 'border-amber-100',
-      href: '/inbox',
-      alert: comm.unassigned_chats > 0,
-    },
+    isFilteredScope
+      ? {
+          label: 'CRM Leads / Customers',
+          value: `${stats.crm.leads} / ${stats.crm.customers}`,
+          sub: `${stats.scope?.active_label || 'Selected scope'} CRM pipeline`,
+          icon: CheckCircle2,
+          color: 'amber',
+          bg: 'bg-amber-50',
+          text: 'text-amber-600',
+          border: 'border-amber-100',
+          href: '/contacts',
+          alert: false,
+        }
+      : {
+          label: 'Unassigned Queue',
+          value: comm.unassigned_chats,
+          sub: comm.unassigned_chats > 0 ? 'Needs agent routing' : 'All conversations assigned',
+          icon: UserX,
+          color: 'amber',
+          bg: 'bg-amber-50',
+          text: 'text-amber-600',
+          border: 'border-amber-100',
+          href: '/inbox',
+          alert: comm.unassigned_chats > 0,
+        },
     {
       label: 'Messages Inbound (Today)',
       value: comm.inbound_today,

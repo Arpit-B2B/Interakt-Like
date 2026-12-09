@@ -643,35 +643,66 @@ export async function isTeamLeader(user: AuthenticatedUser): Promise<boolean> {
   return isLineManager(user);
 }
 
-async function collectTreeSubordinates(
-  tenantId: number,
+export interface ActiveHierarchyUserRow {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  avatar: string | null;
+  team_id: number | null;
+  manager_id: number | null;
+  team_name: string | null;
+}
+
+export interface LedTeamRow {
+  id: number;
+  name: string;
+  leader_id: number | null;
+}
+
+export async function fetchActiveHierarchyUsers(tenantId: number): Promise<{
+  activeUsers: ActiveHierarchyUserRow[];
+  ledTeams: LedTeamRow[];
+}> {
+  const [activeUsers, ledTeams] = await Promise.all([
+    query<ActiveHierarchyUserRow>(
+      `SELECT u.id, u.name, u.email,
+              COALESCE(primary_role.name, r.name, u.role) as role,
+              u.avatar, u.team_id, u.manager_id, tm.name as team_name
+       FROM users u
+       LEFT JOIN roles primary_role ON primary_role.id = u.role_id
+         AND (primary_role.tenant_id = u.tenant_id OR primary_role.tenant_id IS NULL)
+       LEFT JOIN roles r ON r.id = (
+         SELECT MIN(ur.role_id)
+         FROM user_roles ur
+         JOIN roles ar ON ar.id = ur.role_id
+         WHERE ur.user_id = u.id
+           AND (ar.tenant_id = u.tenant_id OR ar.tenant_id IS NULL)
+       )
+       LEFT JOIN teams tm ON u.team_id = tm.id
+       WHERE u.tenant_id = ? AND u.status = 'active'
+       ORDER BY u.name ASC`,
+      [tenantId]
+    ),
+    query<LedTeamRow>(
+      'SELECT id, name, leader_id FROM teams WHERE tenant_id = ? AND leader_id IS NOT NULL',
+      [tenantId]
+    ),
+  ]);
+  return { activeUsers, ledTeams };
+}
+
+export function computeSubordinatesFromUsers(
+  activeUsers: ActiveHierarchyUserRow[],
+  allLedTeams: LedTeamRow[],
   rootUserId: number,
   rootRoleName: string
-): Promise<SubordinateUser[]> {
-  const activeUsers = await query<any>(
-    `SELECT u.id, u.name, u.email,
-            COALESCE(primary_role.name, r.name, u.role) as role,
-            u.avatar, u.team_id, u.manager_id, tm.name as team_name
-     FROM users u
-     LEFT JOIN roles primary_role ON primary_role.id = u.role_id
-       AND (primary_role.tenant_id = u.tenant_id OR primary_role.tenant_id IS NULL)
-     LEFT JOIN roles r ON r.id = (
-       SELECT MIN(ur.role_id)
-       FROM user_roles ur
-       JOIN roles ar ON ar.id = ur.role_id
-       WHERE ur.user_id = u.id
-         AND (ar.tenant_id = u.tenant_id OR ar.tenant_id IS NULL)
-     )
-     LEFT JOIN teams tm ON u.team_id = tm.id
-     WHERE u.tenant_id = ? AND u.status = 'active'`,
-    [tenantId]
-  );
-
+): SubordinateUser[] {
   if (rootRoleName === 'System Admin') {
     return activeUsers
       .filter((u) => Number(u.id) !== Number(rootUserId))
       .map((u) => ({
-        id: u.id,
+        id: Number(u.id),
         name: u.name,
         email: u.email,
         role: u.role || 'User',
@@ -681,10 +712,7 @@ async function collectTreeSubordinates(
       }));
   }
 
-  const ledTeams = await query<{ id: number; name: string }>(
-    'SELECT id, name FROM teams WHERE tenant_id = ? AND leader_id = ?',
-    [tenantId, rootUserId]
-  );
+  const ledTeams = allLedTeams.filter((t) => Number(t.leader_id) === Number(rootUserId));
   const ledTeamIds = new Set<number>(ledTeams.map((t) => Number(t.id)));
   const teamNameById = new Map<number, string>(ledTeams.map((t) => [Number(t.id), t.name]));
 
@@ -735,7 +763,7 @@ async function collectTreeSubordinates(
   const subordinatesMap = new Map<number, SubordinateUser>();
   const queue: number[] = [];
 
-  const toSub = (u: any): SubordinateUser => ({
+  const toSub = (u: ActiveHierarchyUserRow): SubordinateUser => ({
     id: Number(u.id),
     name: u.name,
     email: u.email,
@@ -778,6 +806,15 @@ async function collectTreeSubordinates(
   }
 
   return Array.from(subordinatesMap.values());
+}
+
+async function collectTreeSubordinates(
+  tenantId: number,
+  rootUserId: number,
+  rootRoleName: string
+): Promise<SubordinateUser[]> {
+  const { activeUsers, ledTeams } = await fetchActiveHierarchyUsers(tenantId);
+  return computeSubordinatesFromUsers(activeUsers, ledTeams, rootUserId, rootRoleName);
 }
 
 export async function getSubordinates(

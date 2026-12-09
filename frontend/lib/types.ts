@@ -317,9 +317,77 @@ export interface TeamMemberDistribution {
   name: string;
   role: string;
   email: string;
+  department?: string | null;
+  manager_id?: number | null;
+  manager_name?: string | null;
   open_chats: number;
+  unread_chats?: number;
   resolved_today: number;
+  inbound_today?: number;
   messages_sent_today: number;
+  leads?: number;
+  customers?: number;
+}
+
+export interface DashboardManagerSummary {
+  manager_id: number;
+  name: string;
+  role: string;
+  email: string;
+  department?: string | null;
+  team_size: number;
+  open_chats: number;
+  unread_chats: number;
+  resolved_today: number;
+  inbound_today: number;
+  outbound_today: number;
+  leads: number;
+  customers: number;
+}
+
+export interface DashboardScopeSummary {
+  mode: 'all' | 'manager' | 'user';
+  viewer_is_admin: boolean;
+  viewer_is_manager: boolean;
+  selected_manager_id: number | null;
+  selected_user_id: number | null;
+  active_label: string;
+  visible_user_count: number;
+}
+
+export interface DashboardFilterOptions {
+  managers: Array<{
+    id: number;
+    name: string;
+    role: string;
+    department: string | null;
+    member_ids: number[];
+  }>;
+  users: Array<{
+    id: number;
+    name: string;
+    role: string;
+    department: string | null;
+    manager_id: number | null;
+  }>;
+}
+
+export interface DashboardRecentConversation {
+  id: number;
+  contact_id: number;
+  contact_name: string;
+  contact_phone: string;
+  contact_company?: string | null;
+  lead_score: number;
+  status: string;
+  unread_count: number;
+  assigned_user_id: number | null;
+  assigned_user_name: string | null;
+  manager_name: string | null;
+  last_message_snippet: string | null;
+  last_message_at: string | null;
+  window_status: 'active' | 'expiring_soon' | 'closed';
+  window_label: string;
 }
 
 export interface QuotaInfo {
@@ -356,6 +424,8 @@ export interface QuotaLeaderboard {
 }
 
 export interface DashboardStats {
+  scope?: DashboardScopeSummary;
+  filter_options?: DashboardFilterOptions;
   communication?: {
     open_chats: number;
     unread_chats: number;
@@ -368,7 +438,9 @@ export interface DashboardStats {
   quota?: QuotaInfo;
   quota_leaderboard?: QuotaLeaderboard;
   activity_trends?: ActivityTrendItem[];
+  manager_wise?: DashboardManagerSummary[];
   team_distribution?: TeamMemberDistribution[];
+  recent_conversations?: DashboardRecentConversation[];
   conversations: {
     total: number;
     active: number;
