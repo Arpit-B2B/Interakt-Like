@@ -4,13 +4,10 @@ import React from 'react';
 import { DashboardStats } from '@/lib/types';
 import {
   MessageSquare,
-  MailCheck,
   UserX,
   CheckCircle2,
   ArrowDownLeft,
   ArrowUpRight,
-  Clock,
-  Send,
 } from 'lucide-react';
 import Link from 'next/link';
 

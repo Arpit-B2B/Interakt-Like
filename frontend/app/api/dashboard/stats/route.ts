@@ -20,7 +20,7 @@ export const dynamic = 'force-dynamic';
 function buildConversationScopeSql(
   userIds: number[] | null,
   alias = 'c'
-): { sql: string; params: any[] } {
+): { sql: string; params: unknown[] } {
   if (userIds === null) {
     return { sql: '1=1', params: [] };
   }
@@ -483,7 +483,21 @@ export async function GET(request: NextRequest) {
     });
 
     // 4. Recent Conversations in scope
-    const recentRows = await query<any>(
+    const recentRows = await query<{
+      id: number;
+      contact_id: number;
+      status: string;
+      unread_count: number;
+      assigned_user_id: number | null;
+      last_message_at: string | Date | null;
+      contact_name: string | null;
+      contact_phone: string | null;
+      contact_company: string | null;
+      lead_score: number | null;
+      assigned_user_name: string | null;
+      manager_name: string | null;
+      last_message_snippet: string | null;
+    }>(
       `SELECT c.id, c.contact_id, c.status, c.unread_count, c.assigned_user_id, c.last_message_at,
               ct.name AS contact_name, ct.phone AS contact_phone, ct.company AS contact_company, ct.lead_score AS lead_score,
               u.name AS assigned_user_name,
@@ -590,9 +604,10 @@ export async function GET(request: NextRequest) {
         avg_response_time: '3m 15s',
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Dashboard stats error:', error);
-    return NextResponse.json({ message: error.message || 'Server error' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Server error';
+    return NextResponse.json({ message }, { status: 500 });
   }
 }
 
