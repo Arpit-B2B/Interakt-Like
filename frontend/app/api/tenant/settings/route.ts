@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, isAdminUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import { APP_TIMEZONE, toUtcSqlDatetime } from '@/lib/timezone';
 
@@ -27,12 +27,7 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
-      return NextResponse.json(
-        { message: 'Unauthorized. Workspace settings are restricted to Admin users.' },
-        { status: 403, headers: NO_STORE_HEADERS }
-      );
-    }
+    const isAdmin = isAdminUser(user);
 
     const tenant = await queryOne<TenantRow>('SELECT * FROM tenants WHERE id = ?', [user.tenant_id]);
     if (!tenant) {
@@ -43,7 +38,7 @@ export async function GET(request: Request) {
       logo_url: null,
       currency: 'INR',
       timezone: APP_TIMEZONE,
-      support_email: user.email,
+      support_email: isAdmin ? user.email : null,
       support_phone: null,
       business_hours: {
         start: '09:00',
@@ -56,6 +51,30 @@ export async function GET(request: Request) {
 
     const currentSettings = parseJson<Record<string, unknown>>(tenant.settings, {});
     const mergedSettings = { ...defaultSettings, ...currentSettings, timezone: APP_TIMEZONE };
+
+    if (!isAdmin) {
+      return NextResponse.json(
+        {
+          restricted: true,
+          tenant: {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+            industry: tenant.industry,
+            status: tenant.status,
+            settings: {
+              logo_url: mergedSettings.logo_url ?? null,
+              currency: mergedSettings.currency ?? 'INR',
+              timezone: APP_TIMEZONE,
+              support_email: mergedSettings.support_email ?? null,
+              support_phone: mergedSettings.support_phone ?? null,
+              business_hours: mergedSettings.business_hours,
+            },
+          },
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
 
     return NextResponse.json(
       {
@@ -89,9 +108,9 @@ export async function PUT(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+    if (!isAdminUser(user)) {
       return NextResponse.json(
-        { message: 'Unauthorized. Manage settings permission required.' },
+        { message: 'Unauthorized. Only System Admin can update workspace settings.' },
         { status: 403, headers: NO_STORE_HEADERS }
       );
     }

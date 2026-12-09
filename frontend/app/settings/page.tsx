@@ -5,112 +5,117 @@ import AppLayout from '@/components/layout/AppLayout';
 import GeneralSettings from '@/components/settings/GeneralSettings';
 import WhatsAppSettings from '@/components/settings/WhatsAppSettings';
 import RolesPermissionsSettings from '@/components/settings/RolesPermissionsSettings';
-import SubscriptionSettings from '@/components/settings/SubscriptionSettings';
 import ProfileSettings from '@/components/settings/ProfileSettings';
+import CompanyProfileReadOnly from '@/components/settings/CompanyProfileReadOnly';
 import CrmIntegrationSettings from '@/components/settings/CrmIntegrationSettings';
 import CampaignAccessSettings from '@/components/settings/CampaignAccessSettings';
 import { useAuth } from '@/context/AuthContext';
-import { isScopedDepartmentUser, canUserManageCampaignAccess } from '@/lib/department';
+import { isAdminUser, canUserManageCampaignAccess } from '@/lib/department';
 import {
   Building2,
   Smartphone,
   ShieldCheck,
-  CreditCard,
   User,
-  ShieldAlert,
-  ArrowRight,
   Link2,
   Megaphone,
 } from 'lucide-react';
 
 export default function SettingsPage() {
   const { user } = useAuth();
-  const isScoped = isScopedDepartmentUser(user);
+  const isAdmin = isAdminUser(user);
   const canManageCampaignAccess = canUserManageCampaignAccess(user);
 
-  const canManageSettings =
-    !isScoped &&
-    (user?.role === 'System Admin' || user?.permissions?.includes('manage_settings'));
-  const canManageRoles =
-    !isScoped &&
-    (user?.role === 'System Admin' || user?.permissions?.includes('manage_roles'));
+  const canManageSettings = isAdmin;
+  const canManageRoles = isAdmin;
 
-  // Define full tab catalog based on dynamic permissions
-  const allTabs = [
-    {
-      id: 'profile',
-      label: 'My Profile',
-      icon: User,
-      visible: true,
-    },
-    {
-      id: 'general',
-      label: 'General & Branding',
-      icon: Building2,
-      visible: Boolean(canManageSettings),
-    },
-    {
-      id: 'whatsapp',
-      label: 'WhatsApp Cloud API',
-      icon: Smartphone,
-      visible: Boolean(canManageSettings),
-    },
-    {
-      id: 'roles',
-      label: 'Roles & Permissions',
-      icon: ShieldCheck,
-      visible: Boolean(canManageRoles),
-    },
-    {
-      id: 'campaign_access',
-      label: 'Campaign Access',
-      icon: Megaphone,
-      visible: Boolean(canManageCampaignAccess),
-    },
-    {
-      id: 'crm',
-      label: 'CRM & API Integration',
-      icon: Link2,
-      visible: Boolean(canManageSettings),
-    },
-  ];
+  // Admin gets full workspace & Meta configuration tabs; all non-admins see My Profile + read-only Company Profile (2nd tab)
+  const allTabs = isAdmin
+    ? [
+        {
+          id: 'general',
+          label: 'General & Branding',
+          icon: Building2,
+          visible: true,
+        },
+        {
+          id: 'whatsapp',
+          label: 'WhatsApp Cloud API',
+          icon: Smartphone,
+          visible: true,
+        },
+        {
+          id: 'roles',
+          label: 'Roles & Permissions',
+          icon: ShieldCheck,
+          visible: canManageRoles,
+        },
+        {
+          id: 'campaign_access',
+          label: 'Campaign Access',
+          icon: Megaphone,
+          visible: canManageCampaignAccess,
+        },
+        {
+          id: 'crm',
+          label: 'CRM & API Integration',
+          icon: Link2,
+          visible: true,
+        },
+        {
+          id: 'profile',
+          label: 'My Profile',
+          icon: User,
+          visible: true,
+        },
+      ]
+    : [
+        {
+          id: 'profile',
+          label: 'My Profile',
+          icon: User,
+          visible: true,
+        },
+        {
+          id: 'company_profile',
+          label: 'Company Profile',
+          icon: Building2,
+          visible: true,
+        },
+      ];
 
   // Filter tabs for the authenticated user
   const allowedTabs = allTabs.filter((tab) => tab.visible);
 
   const [activeTab, setActiveTab] = useState<string>('profile');
 
-  // Set default active tab based on permissions
+  // Set default active tab based on Admin vs non-Admin role
   useEffect(() => {
-    if (canManageSettings) {
+    if (isAdmin) {
       setActiveTab('general');
     } else {
       setActiveTab('profile');
     }
-  }, [canManageSettings]);
+  }, [isAdmin]);
 
-  // Page title & subtitle based on permissions
-  const pageTitle =
-    canManageSettings || canManageRoles
-      ? 'Company Workspace & Settings'
-      : 'My Account & Profile';
+  // Page title & subtitle based on role
+  const pageTitle = isAdmin
+    ? 'Company Workspace & Settings'
+    : 'My Account & Company Profile';
 
-  const pageSubtitle =
-    canManageSettings || canManageRoles
-      ? 'Manage company branding, WhatsApp Cloud credentials, team permissions, and CRM integration'
-      : 'Manage your personal profile, credentials, and notification preferences';
+  const pageSubtitle = isAdmin
+    ? 'Manage company branding, WhatsApp Cloud credentials, team permissions, and CRM integration'
+    : 'Manage your personal profile and view read-only company details with attached Meta number';
 
   return (
     <AppLayout title={pageTitle} subtitle={pageSubtitle}>
       <div className="space-y-6">
-        {/* Role Notice for Agents / Non-Admins */}
-        {!canManageSettings && !canManageRoles && (
-          <div className="p-3 bg-emerald-50 border border-emerald-200/80 rounded-2xl flex items-center justify-between text-xs text-emerald-800">
+        {/* Role Notice for Non-Admins */}
+        {!isAdmin && (
+          <div className="p-3 bg-emerald-50 border border-emerald-200/80 rounded-2xl flex items-center justify-between text-xs text-emerald-800 gap-2 flex-wrap">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
               <span>
-                <strong>Profile Workspace:</strong> You can update your display name, contact email,
-                avatar, and password below.
+                <strong>Workspace View:</strong> Update your personal details in My Profile or view Company Profile &amp; attached WhatsApp number in the second tab.
               </span>
             </div>
             <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
@@ -155,6 +160,7 @@ export default function SettingsPage() {
             <CampaignAccessSettings onOpenRolesTab={() => setActiveTab('roles')} />
           )}
           {activeTab === 'crm' && canManageSettings && <CrmIntegrationSettings />}
+          {activeTab === 'company_profile' && !isAdmin && <CompanyProfileReadOnly />}
           {activeTab === 'profile' && <ProfileSettings />}
         </div>
       </div>

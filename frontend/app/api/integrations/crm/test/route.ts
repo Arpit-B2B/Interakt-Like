@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, isAdminUser } from '@/lib/server/auth';
 import { queryOne, parseJson } from '@/lib/server/db';
 import { decryptSecret } from '@/lib/server/crypto';
 
@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+    if (!isAdminUser(user)) {
       return NextResponse.json(
         { message: 'Unauthorized. CRM integration testing is restricted to Admin users.' },
         { status: 403 }

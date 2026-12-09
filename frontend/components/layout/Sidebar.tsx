@@ -72,8 +72,6 @@ export default function Sidebar({
   const isManager = isManagerUser(user);
   const canUseCampaigns = canUserSendCampaigns(user);
   const canUseGroups = canUserManageGroups(user);
-  const canManageSettings =
-    !isScoped && (user?.role === 'System Admin' || user?.permissions?.includes('manage_settings'));
   const canManageTeam =
     isManager ||
     (!isScoped && (user?.role === 'System Admin' || user?.permissions?.includes('manage_team')));
@@ -206,9 +204,9 @@ export default function Sidebar({
       : []),
     {
       href: '/settings',
-      label: canManageSettings ? 'Settings' : 'My Profile',
+      label: 'Settings',
       icon: Settings,
-      active: pathname.startsWith('/settings'),
+      active: pathname.startsWith('/settings') || pathname.startsWith('/setting'),
     },
   ];
 

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, isAdminUser } from '@/lib/server/auth';
 import { queryOne, toIsoString } from '@/lib/server/db';
 import { maskSecret } from '@/lib/server/crypto';
 import {
@@ -19,11 +19,30 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
-      return NextResponse.json(
-        { message: 'Unauthorized. WhatsApp Cloud settings are restricted to Admin users.' },
-        { status: 403 }
+    if (!isAdminUser(user)) {
+      const account = await queryOne<{
+        display_phone_number: string | null;
+        status: string;
+      }>(
+        'SELECT display_phone_number, status FROM whatsapp_accounts WHERE tenant_id = ? LIMIT 1',
+        [user.tenant_id]
       );
+
+      const displayNumber = account?.display_phone_number
+        ? String(account.display_phone_number).trim()
+        : null;
+
+      return NextResponse.json({
+        connected: account?.status === 'connected',
+        restricted: true,
+        account: displayNumber
+          ? {
+              display_phone_number: displayNumber,
+              status: account?.status || 'disconnected',
+            }
+          : null,
+        webhook_config: null,
+      });
     }
 
     const account = await queryOne<WhatsAppAccountRow>(

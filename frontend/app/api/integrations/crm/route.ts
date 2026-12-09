@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, isAdminUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson } from '@/lib/server/db';
 import { encryptSecret, decryptSecret, maskSecret } from '@/lib/server/crypto';
 
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+    if (!isAdminUser(user)) {
       return NextResponse.json(
         { message: 'Unauthorized. CRM integration settings are restricted to Admin users.' },
         { status: 403 }
@@ -61,7 +61,7 @@ async function handleSaveCrmSettings(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+    if (!isAdminUser(user)) {
       return NextResponse.json(
         { message: 'Unauthorized. Admin permission required.' },
         { status: 403 }

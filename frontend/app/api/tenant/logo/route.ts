@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { NextResponse } from 'next/server';
-import { requireAuth, hasPermission, isDepartmentScopedUser } from '@/lib/server/auth';
+import { requireAuth, isAdminUser } from '@/lib/server/auth';
 import { queryOne, execute, parseJson, toIsoString } from '@/lib/server/db';
 import {
   MediaUploadValidationError,
@@ -117,9 +117,9 @@ export async function POST(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+    if (!isAdminUser(user)) {
       return NextResponse.json(
-        { message: 'Unauthorized. Manage settings permission required.' },
+        { message: 'Unauthorized. Only System Admin can modify the company logo.' },
         { status: 403, headers: NO_STORE_HEADERS }
       );
     }
@@ -213,9 +213,9 @@ export async function DELETE(request: Request) {
     }
 
     const { user } = authOrResponse;
-    if (isDepartmentScopedUser(user) || !hasPermission(user, 'manage_settings')) {
+    if (!isAdminUser(user)) {
       return NextResponse.json(
-        { message: 'Unauthorized. Manage settings permission required.' },
+        { message: 'Unauthorized. Only System Admin can modify the company logo.' },
         { status: 403, headers: NO_STORE_HEADERS }
       );
     }
